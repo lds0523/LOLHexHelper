@@ -61,7 +61,6 @@ const DEFAULT_SETTINGS: AppSettings = {
   calibration: DEFAULT_CALIBRATION,
   autoDetectEnabled: true,
   hotkeys: {
-    scanNow: 'F8',
     toggleGuide: 'F9',
   },
   updateServerUrl: '',
@@ -80,13 +79,11 @@ export class SettingsStore {
     try {
       if (fs.existsSync(this.filePath)) {
         const raw = JSON.parse(fs.readFileSync(this.filePath, 'utf-8')) as Partial<AppSettings>;
-        // Migrate old F2/F3 defaults that conflict with LOL ally camera keys
+        // Migrate old F3 default that conflicts with LOL ally camera keys
         const loadedHotkeys: HotkeyConfig = {
-          scanNow: raw.hotkeys?.scanNow || DEFAULT_SETTINGS.hotkeys.scanNow,
           toggleGuide: raw.hotkeys?.toggleGuide || DEFAULT_SETTINGS.hotkeys.toggleGuide,
         };
-        if (loadedHotkeys.scanNow === 'F2' && loadedHotkeys.toggleGuide === 'F3') {
-          loadedHotkeys.scanNow = 'F8';
+        if (loadedHotkeys.toggleGuide === 'F3') {
           loadedHotkeys.toggleGuide = 'F9';
         }
         const prevVer = raw.settingsVersion ?? 1;

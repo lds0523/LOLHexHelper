@@ -62,7 +62,7 @@ export function evaluateAugmentTriple(
         isBestPick: false,
         badge: 'normal',
         badgeLabel: '未识别',
-        reason: '未匹配到该强化，可按校准热键微调框位',
+        reason: '未匹配到该海克斯强化',
         subMetrics: '',
       };
     }

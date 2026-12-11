@@ -11,6 +11,7 @@ import { evaluateAugmentTriple, type RawDetectedSlot } from '../data/reasonEngin
 import type { IconMatcher } from './iconMatcher';
 import {
   hammingDistanceHex,
+  isStatAnvilText,
   matchAugmentByText,
   probeScreenBoxes,
   scanScreenTitleBoxes,
@@ -198,6 +199,8 @@ export class ScreenDetector {
 
         const layout = this.getLayout(border.useFourCards);
         const texts = await scanScreenTitleBoxes(layout.titleBoxes.map(toPhysicalRect));
+        // Ignore Stat Anvil shard popups completely (力量碎片 / 坚不可摧碎片 / 魔法抗性碎片 etc.)
+        if (texts.some((t) => isStatAnvilText(t))) return;
         const matched = texts.filter((t) => matchAugmentByText(t, this.augmentMetaCache) !== null).length;
         if (matched >= 2) {
           const [iconProbes, titleProbes] = await Promise.all([
@@ -428,7 +431,7 @@ export class ScreenDetector {
       }
 
       const ocrMatch = matchAugmentByText(texts[slotIndex] ?? '', this.augmentMetaCache);
-      if (ocrMatch && ocrMatch.confidence >= 0.45) {
+      if (ocrMatch && ocrMatch.confidence >= 0.58) {
         return {
           slotIndex,
           overlayBox,
@@ -436,6 +439,11 @@ export class ScreenDetector {
           matchedBy: 'ocr',
           confidence: ocrMatch.confidence,
         };
+      }
+
+      // Never overwrite an already-recognized augment with NONE during hover/animation flicker!
+      if (unchangedMask && this.lastRawSlots[slotIndex]?.augment) {
+        return { ...this.lastRawSlots[slotIndex], overlayBox };
       }
 
       return {

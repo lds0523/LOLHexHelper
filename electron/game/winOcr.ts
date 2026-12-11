@@ -461,12 +461,19 @@ function diceSimilarity(a: string, b: string): number {
   return bScore * 0.6 + cScore * 0.4;
 }
 
+export function isStatAnvilText(ocrText: string): boolean {
+  const norm = normalizeCn(ocrText);
+  return norm.includes('碎片') || norm.includes('锻造器');
+}
+
 export function matchAugmentByText(
   ocrText: string,
   augments: OpggAugmentMeta[],
 ): { augmentId: number; name: string; confidence: number } | null {
   const norm = normalizeCn(ocrText);
   if (norm.length < 2) return null;
+  // Ignore Stat Anvil shards (属性锻造器：力量碎片、坚不可摧碎片、魔法抗性碎片等)
+  if (isStatAnvilText(norm)) return null;
 
   let best: { augmentId: number; name: string; confidence: number } | null = null;
   for (const aug of augments) {
@@ -475,5 +482,5 @@ export function matchAugmentByText(
       best = { augmentId: aug.id, name: aug.name, confidence: Math.min(score, 1) };
     }
   }
-  return best && best.confidence >= 0.45 ? best : null;
+  return best && best.confidence >= 0.58 ? best : null;
 }

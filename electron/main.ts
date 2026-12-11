@@ -54,14 +54,12 @@ let screenDetector: ScreenDetector;
 let nativeHotkeyWatcher: NativeHotkeyWatcher;
 let appUpdater: AppUpdater;
 const lastHotkeyAt: Record<HotkeyAction, number> = {
-  scanNow: 0,
   toggleGuide: 0,
 };
 
 let guideOpen = false;
 let zOrderTimer: NodeJS.Timeout | null = null;
 let hotkeyStatus: HotkeyRegistrationStatus = {
-  scanNow: false,
   toggleGuide: false,
 };
 
@@ -422,10 +420,6 @@ function rebuildTrayMenu(): void {
       },
     },
     { type: 'separator' },
-    {
-      label: `立即识别海克斯 (${hk.scanNow})`,
-      click: () => void screenDetector.scanNow(),
-    },
     {
       label: `局内攻略面板 (${hk.toggleGuide})`,
       click: () => void toggleGuideDrawer(),
@@ -843,17 +837,7 @@ function dispatchHotkeyAction(action: HotkeyAction, via: 'global' | 'native'): v
   lastHotkeyAt[action] = now;
 
   const { hotkeys } = settingsStore.get();
-  if (action === 'scanNow') {
-    writeLog(`Hotkey triggered [${via}]: scanNow (${hotkeys.scanNow}) | visible=${overlayState.visible}`);
-    if (overlayState.visible) {
-      screenDetector.dismissOverlay();
-      overlayState = { ...overlayState, visible: false, cards: [] };
-      broadcast('event:overlay', overlayState);
-      syncOverlayInteractivity();
-      return;
-    }
-    void screenDetector.scanNow();
-  } else if (action === 'toggleGuide') {
+  if (action === 'toggleGuide') {
     writeLog(`Hotkey triggered [${via}]: toggleGuide (${hotkeys.toggleGuide})`);
     void toggleGuideDrawer();
   }
@@ -862,7 +846,6 @@ function dispatchHotkeyAction(action: HotkeyAction, via: 'global' | 'native'): v
 function registerHotkeys(): HotkeyRegistrationStatus {
   globalShortcut.unregisterAll();
   const { hotkeys } = settingsStore.get();
-  const okScan = safeRegister(hotkeys.scanNow, () => dispatchHotkeyAction('scanNow', 'global'));
   const okGuide = safeRegister(hotkeys.toggleGuide, () =>
     dispatchHotkeyAction('toggleGuide', 'global'),
   );
@@ -871,12 +854,9 @@ function registerHotkeys(): HotkeyRegistrationStatus {
   nativeHotkeyWatcher?.start(hotkeys);
 
   hotkeyStatus = {
-    scanNow: okScan || Boolean(hotkeys.scanNow),
     toggleGuide: okGuide || Boolean(hotkeys.toggleGuide),
   };
-  writeLog(
-    `Hotkeys registered: scanNow(${hotkeys.scanNow})=${okScan}, toggleGuide(${hotkeys.toggleGuide})=${okGuide}`,
-  );
+  writeLog(`Hotkeys registered: toggleGuide(${hotkeys.toggleGuide})=${okGuide}`);
   return hotkeyStatus;
 }
 

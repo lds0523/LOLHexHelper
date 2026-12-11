@@ -395,8 +395,7 @@ export function ChampSelectWindow() {
                   <div>2. 进入选英雄界面时，本窗口自动弹出当前英雄与备战席胜率排行。</div>
                   <div>3. 局内弹出海克斯强化时，自动识别并在卡片上方标注 T 级与推荐理由。</div>
                   <div style={{ marginTop: 10, color: '#0ac8b9', fontSize: 13 }}>
-                    当前热键：<b>{settings?.hotkeys.scanNow ?? 'F8'}</b> 手动识别 / 关闭 ·{' '}
-                    <b>{settings?.hotkeys.toggleGuide ?? 'F9'}</b> 攻略面板（可在设置自定义）
+                    攻略热键：<b>{settings?.hotkeys.toggleGuide ?? 'F9'}</b> 呼出 / 收起局内攻略面板（可在设置自定义）
                   </div>
                 </div>
               </div>
@@ -489,10 +488,7 @@ export function ChampSelectWindow() {
               </div>
 
               {(
-                [
-                  ['scanNow', '识别海克斯强化'],
-                  ['toggleGuide', '呼出 / 收起局内攻略面板'],
-                ] as const
+                [['toggleGuide', '呼出 / 收起局内攻略面板']] as const
               ).map(([field, label]) => {
                 const currentVal = settings?.hotkeys[field] ?? '';
                 const ok = hotkeyStatus ? hotkeyStatus[field] : true;
@@ -555,7 +551,6 @@ export function ChampSelectWindow() {
                   onClick={async () => {
                     if (!settings) return;
                     const res = await window.lolHelper.saveHotkeys({
-                      scanNow: 'Alt+1',
                       toggleGuide: 'Alt+2',
                     });
                     setSettings({ ...settings, hotkeys: res.hotkeys });
@@ -563,14 +558,13 @@ export function ChampSelectWindow() {
                     setRecordingKey(null);
                   }}
                 >
-                  一键设为 Alt+1 / Alt+2（推荐）
+                  一键设为 Alt+2（推荐）
                 </button>
                 <button
                   className="btn"
                   onClick={async () => {
                     if (!settings) return;
                     const res = await window.lolHelper.saveHotkeys({
-                      scanNow: 'F8',
                       toggleGuide: 'F9',
                     });
                     setSettings({ ...settings, hotkeys: res.hotkeys });
@@ -578,7 +572,7 @@ export function ChampSelectWindow() {
                     setRecordingKey(null);
                   }}
                 >
-                  恢复 F8 / F9
+                  恢复 F9
                 </button>
               </div>
             </div>

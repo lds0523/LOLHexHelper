@@ -181,12 +181,10 @@ export interface CacheStats {
 }
 
 export interface HotkeyConfig {
-  scanNow: string;
   toggleGuide: string;
 }
 
 export interface HotkeyRegistrationStatus {
-  scanNow: boolean;
   toggleGuide: boolean;
 }
 

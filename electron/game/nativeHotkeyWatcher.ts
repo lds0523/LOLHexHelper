@@ -152,10 +152,7 @@ export class NativeHotkeyWatcher {
   start(hotkeys: HotkeyConfig): void {
     this.stop();
     const parsed = (
-      [
-        parseAccelerator('scanNow', hotkeys.scanNow),
-        parseAccelerator('toggleGuide', hotkeys.toggleGuide),
-      ] as Array<ParsedHotkey | null>
+      [parseAccelerator('toggleGuide', hotkeys.toggleGuide)] as Array<ParsedHotkey | null>
     ).filter((x): x is ParsedHotkey => x !== null);
 
     if (parsed.length === 0) return;
@@ -178,7 +175,7 @@ export class NativeHotkeyWatcher {
       buf = lines.pop() ?? '';
       for (const line of lines) {
         const action = line.trim() as HotkeyAction;
-        if (action === 'scanNow' || action === 'toggleGuide') {
+        if (action === 'toggleGuide') {
           this.onTrigger(action);
         }
       }
