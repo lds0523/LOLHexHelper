@@ -47,7 +47,8 @@
       {
         "provider": "github",
         "owner": "lds0523",
-        "repo": "LOLHexHelper"
+        "repo": "LOLHexHelper",
+        "releaseType": "release"
       }
     ]
   },
