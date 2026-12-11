@@ -50,9 +50,9 @@ export class ScreenDetector {
 
   private timer: NodeJS.Timeout | null = null;
   private running = false;
-  private singleShotWatch = false;
   private busy = false;
   private isActivePopup = false;
+  private suppressAutoUntil = 0;
   private currentChampionId: number | null = null;
   private lastIconHashes: string[] = [];
   private lastTitleHashes: string[] = [];
@@ -80,18 +80,35 @@ export class ScreenDetector {
   }
 
   startWatching(): void {
-    this.singleShotWatch = false;
     if (this.running) return;
     this.running = true;
     this.isActivePopup = false;
+    this.suppressAutoUntil = 0;
     this.onStateChange('watching');
     this.scheduleNext(IDLE_INTERVAL_MS);
   }
 
+  /**
+   * Dismisses the current overlay (e.g. user pressed scan hotkey to hide it)
+   * WITHOUT stopping continuous auto-detection for future augment rounds!
+   */
+  dismissOverlay(): void {
+    this.isActivePopup = false;
+    this.lastIconHashes = [];
+    this.lastTitleHashes = [];
+    this.lastLayout = null;
+    this.lastRawSlots = [];
+    this.suppressAutoUntil = Date.now() + 2500;
+    if (this.running) {
+      this.onStateChange('watching');
+      this.scheduleNext(IDLE_INTERVAL_MS);
+    }
+  }
+
   stopWatching(): void {
     this.running = false;
-    this.singleShotWatch = false;
     this.isActivePopup = false;
+    this.suppressAutoUntil = 0;
     this.lastIconHashes = [];
     this.lastTitleHashes = [];
     this.lastLayout = null;
@@ -176,6 +193,7 @@ export class ScreenDetector {
       const border = await this.detectLayoutViaBorders();
 
       if (!this.isActivePopup) {
+        if (Date.now() < this.suppressAutoUntil) return;
         if (!border.popupLikely) return; // Still idle: took <1ms total, 0 GPU stall!
 
         const layout = this.getLayout(border.useFourCards);
@@ -212,7 +230,7 @@ export class ScreenDetector {
         const currTitle = titleProbes[i]?.hash;
         if (!prevIcon || !prevTitle || !currIcon || !currTitle) return false;
         return (
-          hammingDistanceHex(prevIcon, currIcon) <= 3 &&
+          hammingDistanceHex(prevIcon, currIcon) <= 5 &&
           hammingDistanceHex(prevTitle, currTitle) <= 3
         );
       });
@@ -306,9 +324,7 @@ export class ScreenDetector {
       source: 'auto',
       calibration: cal,
     });
-    if (this.singleShotWatch) {
-      this.stopWatching();
-    } else {
+    if (this.running) {
       this.onStateChange('watching');
     }
   }
@@ -372,13 +388,12 @@ export class ScreenDetector {
 
       await this.emitFromTexts(texts, layout, 'manual');
 
+      this.isActivePopup = true;
       if (!this.running) {
-        this.isActivePopup = true;
-        this.singleShotWatch = true;
         this.running = true;
-        this.onStateChange('active');
-        this.scheduleNext(ACTIVE_INTERVAL_MS);
       }
+      this.onStateChange('active');
+      this.scheduleNext(ACTIVE_INTERVAL_MS);
     } catch (err) {
       this.onLog?.(`scanNow error: ${String(err)}`);
       this.onOverlayUpdate({

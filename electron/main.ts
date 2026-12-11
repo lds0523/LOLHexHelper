@@ -846,7 +846,7 @@ function dispatchHotkeyAction(action: HotkeyAction, via: 'global' | 'native'): v
   if (action === 'scanNow') {
     writeLog(`Hotkey triggered [${via}]: scanNow (${hotkeys.scanNow}) | visible=${overlayState.visible}`);
     if (overlayState.visible) {
-      screenDetector.stopWatching();
+      screenDetector.dismissOverlay();
       overlayState = { ...overlayState, visible: false, cards: [] };
       broadcast('event:overlay', overlayState);
       syncOverlayInteractivity();
