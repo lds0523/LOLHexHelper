@@ -45,8 +45,9 @@
     },
     "publish": [
       {
-        "provider": "generic",
-        "url": "https://your-domain.example.com/lol-helper/"
+        "provider": "github",
+        "owner": "lds0523",
+        "repo": "LOLHexHelper"
       }
     ]
   },

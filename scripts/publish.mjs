@@ -20,7 +20,7 @@ const version = pkg.version;
 
 console.log(`\n[1/2] Building LOL 海克斯大乱斗助手 v${version}...`);
 execSync(
-  `npm run build && npx electron-builder --win --publish never -c.publish.0.url=${UPDATE_URL}`,
+  `npm run build && npx electron-builder --win --publish never -c.publish.0.provider=generic -c.publish.0.url=${UPDATE_URL}`,
   {
     stdio: 'inherit',
     env: {
