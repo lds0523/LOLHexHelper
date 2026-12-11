@@ -1,0 +1,5 @@
+{
+  "serverHost": "root@YOUR_SERVER_IP",
+  "remoteDir": "/var/www/lol-helper",
+  "updateUrl": "https://your-domain.example.com/lol-helper/"
+}

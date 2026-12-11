@@ -1,0 +1,8 @@
+node_modules/
+dist/
+dist-electron/
+release/
+deploy.local.json
+.npmrc
+*.log
+.DS_Store
