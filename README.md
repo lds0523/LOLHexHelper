@@ -39,12 +39,9 @@ npm run build
 npm run dist
 ```
 
-### 自托管在线更新发版
+### 自托管在线更新发版（可忽略）
 
 1. 复制 `deploy.example.json` 为 `deploy.local.json` 并填入你的服务器 SSH 与静态目录 URL（该文件已被 `.gitignore` 忽略，不会提交到仓库）；
 2. 修改 `package.json` 中的 `version`；
 3. 运行 `npm run release` 自动打包并上传 `Setup.exe`、`.blockmap` 与 `latest.yml`。
 
-## 致谢
-
-数据接口参考了开源项目 [Chengyu-Li/haidou](https://github.com/Chengyu-Li/haidou)。
