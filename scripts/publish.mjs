@@ -5,7 +5,9 @@ import path from 'node:path';
 
 const configPath = path.resolve('deploy.local.json');
 if (!fs.existsSync(configPath)) {
-  console.error('Missing deploy.local.json. Copy deploy.example.json to deploy.local.json and fill in your server info.');
+  console.error(
+    'Missing deploy.local.json. Copy deploy.example.json to deploy.local.json and fill in your server info.',
+  );
   process.exit(1);
 }
 
@@ -18,10 +20,22 @@ const SSH_KEY = path.join(os.homedir(), '.ssh', 'lolhelper_deploy');
 const pkg = JSON.parse(fs.readFileSync('package.json', 'utf-8'));
 const version = pkg.version;
 
-console.log(`\n[1/2] Building LOL 海克斯大乱斗助手 v${version}...`);
-execSync(
-  `npm run build && npx electron-builder --win --publish never -c.publish.0.provider=generic -c.publish.0.url=${UPDATE_URL}`,
-  {
+// Write temporary electron-builder config overriding publish to private generic server (never touches package.json)
+const tmpConfig = path.join(os.tmpdir(), `lolhelper-builder-${Date.now()}.json`);
+const builderConfig = {
+  ...pkg.build,
+  publish: [
+    {
+      provider: 'generic',
+      url: UPDATE_URL,
+    },
+  ],
+};
+fs.writeFileSync(tmpConfig, JSON.stringify(builderConfig, null, 2), 'utf-8');
+
+try {
+  console.log(`\n[1/2] Building LOL 海克斯大乱斗助手 v${version}...`);
+  execSync(`npm run build && npx electron-builder --win --publish never --config "${tmpConfig}"`, {
     stdio: 'inherit',
     env: {
       ...process.env,
@@ -29,8 +43,14 @@ execSync(
       ELECTRON_BUILDER_BINARIES_MIRROR: 'https://npmmirror.com/mirrors/electron-builder-binaries/',
       CSC_IDENTITY_AUTO_DISCOVERY: 'false',
     },
-  },
-);
+  });
+} finally {
+  try {
+    fs.unlinkSync(tmpConfig);
+  } catch {
+    // ignore
+  }
+}
 
 const exeFile = `release/LOL-Hextech-Helper-Setup-${version}.exe`;
 const blockmapFile = `${exeFile}.blockmap`;

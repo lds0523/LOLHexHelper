@@ -54,6 +54,7 @@ export class ScreenDetector {
   private busy = false;
   private isActivePopup = false;
   private currentChampionId: number | null = null;
+  private lastIconHashes: string[] = [];
   private lastTitleHashes: string[] = [];
   private lastLayout: CardLayout | null = null;
   private lastRawSlots: RawDetectedSlot[] = [];
@@ -91,6 +92,7 @@ export class ScreenDetector {
     this.running = false;
     this.singleShotWatch = false;
     this.isActivePopup = false;
+    this.lastIconHashes = [];
     this.lastTitleHashes = [];
     this.lastLayout = null;
     this.lastRawSlots = [];
@@ -180,9 +182,13 @@ export class ScreenDetector {
         const texts = await scanScreenTitleBoxes(layout.titleBoxes.map(toPhysicalRect));
         const matched = texts.filter((t) => matchAugmentByText(t, this.augmentMetaCache) !== null).length;
         if (matched >= 2) {
-          const titleProbes = await probeScreenBoxes(layout.titleBoxes.map(toPhysicalRect));
+          const [iconProbes, titleProbes] = await Promise.all([
+            probeScreenBoxes(layout.iconBoxes.map(toPhysicalRect)),
+            probeScreenBoxes(layout.titleBoxes.map(toPhysicalRect)),
+          ]);
           this.isActivePopup = true;
           this.lastLayout = layout;
+          this.lastIconHashes = iconProbes.map((p) => p.hash);
           this.lastTitleHashes = titleProbes.map((p) => p.hash);
           this.lastRawSlots = [];
           this.onStateChange('active');
@@ -191,19 +197,42 @@ export class ScreenDetector {
         return;
       }
 
-      // Active popup: fast <1ms check on title box hashes for reroll or close
+      // Active popup: fast <2ms dual-check on BOTH iconBox & titleBox hashes (tight <=3 threshold)
+      // Checking icon + title together ensures 4-char -> 4-char rerolls are ALWAYS detected!
       const layout = this.lastLayout ?? this.getLayout(false);
-      const titleProbes = await probeScreenBoxes(layout.titleBoxes.map(toPhysicalRect));
-      const unchangedMask = titleProbes.map((p, i) => {
-        const prev = this.lastTitleHashes[i];
-        return Boolean(prev && hammingDistanceHex(prev, p.hash) <= 6);
+      const [iconProbes, titleProbes] = await Promise.all([
+        probeScreenBoxes(layout.iconBoxes.map(toPhysicalRect)),
+        probeScreenBoxes(layout.titleBoxes.map(toPhysicalRect)),
+      ]);
+
+      const unchangedMask = layout.titleBoxes.map((_, i) => {
+        const prevIcon = this.lastIconHashes[i];
+        const prevTitle = this.lastTitleHashes[i];
+        const currIcon = iconProbes[i]?.hash;
+        const currTitle = titleProbes[i]?.hash;
+        if (!prevIcon || !prevTitle || !currIcon || !currTitle) return false;
+        return (
+          hammingDistanceHex(prevIcon, currIcon) <= 3 &&
+          hammingDistanceHex(prevTitle, currTitle) <= 3
+        );
       });
 
       const anyChanged = unchangedMask.some((same) => !same);
       if (!anyChanged) return; // Nothing changed (still looking at the same cards)
 
-      // Something changed -> check if popup closed or if a card was rerolled
+      // Something changed -> check if popup closed or if a card is mid-reroll animation
       if (!border.popupLikely) {
+        this.hideAfterClose();
+        return;
+      }
+
+      // Wait 260ms for the in-game reroll flip/flash animation to settle before running OCR
+      await new Promise((r) => setTimeout(r, 260));
+      if (!this.running) return;
+
+      // Re-check border after settle in case the user actually clicked & closed the popup
+      const settledBorder = await this.detectLayoutViaBorders();
+      if (!settledBorder.popupLikely) {
         this.hideAfterClose();
         return;
       }
@@ -218,13 +247,17 @@ export class ScreenDetector {
         }
       }
 
-      const freshTexts = await scanScreenTitleBoxes(changedRects);
+      const [freshTexts, settledIconProbes, settledTitleProbes] = await Promise.all([
+        scanScreenTitleBoxes(changedRects),
+        probeScreenBoxes(layout.iconBoxes.map(toPhysicalRect)),
+        probeScreenBoxes(layout.titleBoxes.map(toPhysicalRect)),
+      ]);
+
       const mergedTexts = layout.titleBoxes.map((_, i) => {
         const idx = changedIndices.indexOf(i);
         return idx >= 0 ? (freshTexts[idx] ?? '') : '';
       });
 
-      // Verify at least 1 changed card is still a valid augment (otherwise popup closed)
       const anyValidChanged = freshTexts.some(
         (t) => matchAugmentByText(t, this.augmentMetaCache) !== null,
       );
@@ -237,7 +270,17 @@ export class ScreenDetector {
         return;
       }
 
-      this.lastTitleHashes = titleProbes.map((p) => p.hash);
+      // Update hashes ONLY for slots that matched cleanly; if a slot was mid-animation and missed,
+      // leave its old hash so the very next tick (650ms later) automatically retries it!
+      for (let i = 0; i < layout.titleBoxes.length; i++) {
+        if (unchangedMask[i]) continue;
+        const matchedNow = matchAugmentByText(mergedTexts[i], this.augmentMetaCache) !== null;
+        if (matchedNow) {
+          this.lastIconHashes[i] = settledIconProbes[i]?.hash ?? '';
+          this.lastTitleHashes[i] = settledTitleProbes[i]?.hash ?? '';
+        }
+      }
+
       await this.emitFromTexts(mergedTexts, layout, 'auto', unchangedMask);
     } catch (err) {
       this.onLog?.(`[ScreenDetector] tick error: ${String(err)}`);
@@ -250,6 +293,7 @@ export class ScreenDetector {
   private hideAfterClose(): void {
     const cal = this.getCalibration();
     this.isActivePopup = false;
+    this.lastIconHashes = [];
     this.lastTitleHashes = [];
     this.lastLayout = null;
     this.lastRawSlots = [];
@@ -313,8 +357,12 @@ export class ScreenDetector {
         }
       }
 
-      const titleProbes = await probeScreenBoxes(layout.titleBoxes.map(toPhysicalRect));
+      const [iconProbes, titleProbes] = await Promise.all([
+        probeScreenBoxes(layout.iconBoxes.map(toPhysicalRect)),
+        probeScreenBoxes(layout.titleBoxes.map(toPhysicalRect)),
+      ]);
       this.lastLayout = layout;
+      this.lastIconHashes = iconProbes.map((p) => p.hash);
       this.lastTitleHashes = titleProbes.map((p) => p.hash);
       this.lastRawSlots = [];
 
