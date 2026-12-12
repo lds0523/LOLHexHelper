@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { MatchPlayersState, PlayerMatchSummary } from '../../shared/types';
 
 function wrColor(wr: number | null): string {
@@ -152,10 +152,46 @@ export function MatchHistoryView({ active }: Props) {
     }
   };
 
+  const prevChampActiveRef = useRef<boolean | null>(null);
+  const prevInGameRef = useRef<boolean | null>(null);
+
   useEffect(() => {
     if (active) {
       void load(false);
     }
+  }, [active]);
+
+  // Auto-sync when entering a new ChampSelect, loading screen, or live match while staying on this tab
+  useEffect(() => {
+    if (!active) return;
+
+    const unsubLoading = window.lolHelper.onLoadingOverlayUpdate((st) => {
+      if (st.visible && st.data) {
+        setData(st.data);
+      }
+    });
+
+    const unsubChamp = window.lolHelper.onChampSelectUpdate((cs) => {
+      const prev = prevChampActiveRef.current;
+      prevChampActiveRef.current = cs.active;
+      if (cs.active && prev === false) {
+        void load(false);
+      }
+    });
+
+    const unsubStatus = window.lolHelper.onStatusUpdate((st) => {
+      const prev = prevInGameRef.current;
+      prevInGameRef.current = st.liveClientConnected;
+      if (st.liveClientConnected && prev === false) {
+        void load(false);
+      }
+    });
+
+    return () => {
+      unsubLoading();
+      unsubChamp();
+      unsubStatus();
+    };
   }, [active]);
 
   if (!active) return null;

@@ -206,6 +206,7 @@ export class MatchHistoryService {
   private readonly dataService: DataService;
   private readonly playerCache = new Map<string, CacheEntry>();
   private readonly onLog?: (msg: string) => void;
+  private inFlight: Promise<MatchPlayersState> | null = null;
 
   constructor(lcu: LcuClient, dataService: DataService, onLog?: (msg: string) => void) {
     this.lcu = lcu;
@@ -218,6 +219,23 @@ export class MatchHistoryService {
   }
 
   async fetchMatchPlayers(force = false): Promise<MatchPlayersState> {
+    if (this.inFlight) {
+      const prev = await this.inFlight;
+      // Reuse in-flight result directly if already synced with Live Client order (or not in-game)
+      if (!force && (prev.liveOrderSynced || prev.phase !== 'ingame')) {
+        return prev;
+      }
+    }
+    const p = this.doFetchMatchPlayers(force);
+    this.inFlight = p;
+    try {
+      return await p;
+    } finally {
+      if (this.inFlight === p) this.inFlight = null;
+    }
+  }
+
+  private async doFetchMatchPlayers(force = false): Promise<MatchPlayersState> {
     const ok = await this.lcu.ensureConnected();
     if (!ok) {
       return {
@@ -250,6 +268,7 @@ export class MatchHistoryService {
     let allyRaw: RawPlayerSlot[] = [];
     let enemyRaw: RawPlayerSlot[] = [];
     let meInTeam2 = false;
+    let liveOrderSynced = false;
     let outPhase: 'idle' | 'champselect' | 'ingame' = 'idle';
 
     if (phase === 'ChampSelect') {
@@ -388,6 +407,7 @@ export class MatchHistoryService {
         const aligned2 = alignTeamWithLive(t2, 'CHAOS');
         t1.splice(0, t1.length, ...aligned1);
         t2.splice(0, t2.length, ...aligned2);
+        liveOrderSynced = true;
       }
 
       meInTeam2 = t2.some(
@@ -454,14 +474,17 @@ export class MatchHistoryService {
     detectPremadeGroups(allyTeam, gameIdsByPuuid);
     detectPremadeGroups(enemyTeam, gameIdsByPuuid);
 
+    // Loading screen is fixed Blue (teamOne / ORDER) on top, Red (teamTwo / CHAOS) on bottom
     const topRowTeam = outPhase === 'ingame' ? (meInTeam2 ? enemyTeam : allyTeam) : allyTeam;
     const bottomRowTeam = outPhase === 'ingame' ? (meInTeam2 ? allyTeam : enemyTeam) : [];
 
     const withStats = [...allyTeam, ...enemyTeam].filter((p) => p.winRate !== null).length;
     const hidden = [...allyTeam, ...enemyTeam].filter((p) => p.privacyHidden).length;
     const errSuffix = errorNotes.length > 0 ? ` errs=${errorNotes.length} (${errorNotes[0]})` : '';
+    const topNames = topRowTeam.map((p) => p.championName).join(',');
+    const botNames = bottomRowTeam.map((p) => p.championName).join(',');
     this.onLog?.(
-      `[MatchHistory] phase=${outPhase} ally=${allyTeam.length} enemy=${enemyTeam.length} withStats=${withStats} hidden=${hidden}${errSuffix}`,
+      `[MatchHistory] phase=${outPhase} liveSync=${liveOrderSynced} ally=${allyTeam.length} enemy=${enemyTeam.length} withStats=${withStats} hidden=${hidden}${errSuffix} top=[${topNames}] bot=[${botNames}]`,
     );
 
     return {
@@ -470,6 +493,7 @@ export class MatchHistoryService {
       enemyTeam,
       topRowTeam,
       bottomRowTeam,
+      liveOrderSynced,
       allyAvgWinRate: calcTeamAvgWinRate(allyTeam),
       enemyAvgWinRate: calcTeamAvgWinRate(enemyTeam),
       updatedAt: Date.now(),

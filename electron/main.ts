@@ -64,6 +64,7 @@ let guideOpen = false;
 let loadingShownForCurrentMatch = false;
 let loadingOrderSynced = false;
 let matchHasStarted = false;
+let wasInGame = false;
 let loadingOverlayState: LoadingOverlayState = { visible: false, data: null };
 let zOrderTimer: NodeJS.Timeout | null = null;
 let hotkeyStatus: HotkeyRegistrationStatus = {
@@ -576,6 +577,10 @@ async function handleLcuUpdate(snapshot: LcuChampSelectSnapshot): Promise<void> 
       void matchHistoryService
         .fetchMatchPlayers(false)
         .then((data) => {
+          // Never let an unsynced LCU-order fetch overwrite a Live-Client-synced loading overlay!
+          if (!data.liveOrderSynced && loadingOverlayState.data?.liveOrderSynced) {
+            return;
+          }
           if (
             !matchHasStarted &&
             (data.topRowTeam.length > 0 || data.bottomRowTeam.length > 0)
@@ -664,6 +669,7 @@ async function handleLiveGameUpdate(snapshot: LiveGameSnapshot): Promise<void> {
   statusState = { ...statusState, liveClientConnected: snapshot.inGame };
 
   if (snapshot.inGame) {
+    wasInGame = true;
     // Pause LCU PowerShell discovery while in-game to guarantee 0 background CPU spikes
     lcuClient?.setPaused(true);
     setChampOverlayTracking(false);
@@ -707,6 +713,12 @@ async function handleLiveGameUpdate(snapshot: LiveGameSnapshot): Promise<void> {
     }
     screenDetector.startWatching();
   } else {
+    // Match just ended -> clear per-player 30-min cache so the next match reflects the just-finished game!
+    if (wasInGame) {
+      wasInGame = false;
+      matchHistoryService.clearCache();
+      writeLog('[MatchHistory] match ended -> cleared player cache for next game');
+    }
     matchHasStarted = false;
     lcuClient?.setPaused(false);
     screenDetector.stopWatching();

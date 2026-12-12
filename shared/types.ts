@@ -250,6 +250,8 @@ export interface MatchPlayersState {
   /** Exact loading-screen top row (Blue / teamOne) and bottom row (Red / teamTwo) */
   topRowTeam: PlayerMatchSummary[];
   bottomRowTeam: PlayerMatchSummary[];
+  /** True when topRowTeam/bottomRowTeam order was aligned with Live Client playerlist */
+  liveOrderSynced?: boolean;
   allyAvgWinRate: number | null;
   enemyAvgWinRate: number | null;
   updatedAt: number;
