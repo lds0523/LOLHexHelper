@@ -20,6 +20,7 @@ import type {
   GameConnectionStatus,
   HotkeyConfig,
   HotkeyRegistrationStatus,
+  LoadingOverlayState,
 } from '../shared/types';
 import { SettingsStore } from './config/settingsStore';
 import { DataService } from './data/dataService';
@@ -27,6 +28,7 @@ import { evaluateAugmentTriple, type RawDetectedSlot } from './data/reasonEngine
 import { IconMatcher } from './game/iconMatcher';
 import { LcuClient, type LcuChampSelectSnapshot } from './game/lcuClient';
 import { LiveClient, type LiveGameSnapshot } from './game/liveClient';
+import { MatchHistoryService } from './game/matchHistoryService';
 import { NativeHotkeyWatcher, type HotkeyAction } from './game/nativeHotkeyWatcher';
 import { ScreenDetector } from './game/screenDetector';
 import { getLeagueClientRect, stopWinOcr, warmupWinOcr } from './game/winOcr';
@@ -50,6 +52,7 @@ let dataService: DataService;
 let iconMatcher: IconMatcher;
 let lcuClient: LcuClient;
 let liveClient: LiveClient;
+let matchHistoryService: MatchHistoryService;
 let screenDetector: ScreenDetector;
 let nativeHotkeyWatcher: NativeHotkeyWatcher;
 let appUpdater: AppUpdater;
@@ -58,6 +61,8 @@ const lastHotkeyAt: Record<HotkeyAction, number> = {
 };
 
 let guideOpen = false;
+let loadingShownForCurrentMatch = false;
+let loadingOverlayState: LoadingOverlayState = { visible: false, data: null };
 let zOrderTimer: NodeJS.Timeout | null = null;
 let hotkeyStatus: HotkeyRegistrationStatus = {
   toggleGuide: false,
@@ -89,10 +94,10 @@ function hideOverlayWindow(win: BrowserWindow | null): void {
 }
 
 function syncZOrderKeepAlive(): void {
-  const anyVisible = overlayState.visible || guideOpen;
+  const anyVisible = overlayState.visible || loadingOverlayState.visible || guideOpen;
   if (anyVisible && !zOrderTimer) {
     zOrderTimer = setInterval(() => {
-      if (overlayState.visible) {
+      if (overlayState.visible || loadingOverlayState.visible) {
         if (overlayWin && !overlayWin.isDestroyed()) {
           overlayWin.setAlwaysOnTop(false);
           overlayWin.setAlwaysOnTop(true, 'screen-saver');
@@ -185,12 +190,18 @@ function broadcast(channel: string, payload: unknown): void {
 
 function syncOverlayInteractivity(): void {
   if (!overlayWin || overlayWin.isDestroyed()) return;
-  if (overlayState.visible) {
+  if (overlayState.visible || loadingOverlayState.visible) {
     showOverlayWindow(overlayWin, false);
   } else {
     hideOverlayWindow(overlayWin);
   }
   syncZOrderKeepAlive();
+}
+
+function setLoadingOverlay(next: LoadingOverlayState): void {
+  loadingOverlayState = next;
+  broadcast('event:loadingOverlay', loadingOverlayState);
+  syncOverlayInteractivity();
 }
 
 function createOverlayWindow(): void {
@@ -513,7 +524,42 @@ async function handleLcuUpdate(snapshot: LcuChampSelectSnapshot): Promise<void> 
     };
     broadcast('event:champSelect', champSelectState);
     setChampOverlayTracking(false);
+
+    // Loading screen detected (GameStart / InProgress before LiveClient spawns on bridge):
+    // Fetch 10-player ARAM stats & premades and render directly inside the 10 loading-screen cards!
+    if (
+      (snapshot.gameflowPhase === 'GameStart' || snapshot.gameflowPhase === 'InProgress') &&
+      !statusState.liveClientConnected &&
+      !loadingShownForCurrentMatch
+    ) {
+      loadingShownForCurrentMatch = true;
+      void matchHistoryService
+        .fetchMatchPlayers(false)
+        .then((data) => {
+          if (
+            !statusState.liveClientConnected &&
+            (data.topRowTeam.length > 0 || data.bottomRowTeam.length > 0)
+          ) {
+            setLoadingOverlay({ visible: true, data });
+          }
+        })
+        .catch(() => {});
+    } else if (
+      snapshot.gameflowPhase !== 'GameStart' &&
+      snapshot.gameflowPhase !== 'InProgress'
+    ) {
+      loadingShownForCurrentMatch = false;
+      if (loadingOverlayState.visible) {
+        setLoadingOverlay({ visible: false, data: null });
+      }
+    }
     return;
+  }
+
+  // Entered a fresh ChampSelect -> reset loading screen trigger for the upcoming match
+  loadingShownForCurrentMatch = false;
+  if (loadingOverlayState.visible) {
+    setLoadingOverlay({ visible: false, data: null });
   }
 
   if (snapshot.debugInfo) {
@@ -577,6 +623,10 @@ async function handleLiveGameUpdate(snapshot: LiveGameSnapshot): Promise<void> {
     // Pause LCU PowerShell discovery while in-game to guarantee 0 background CPU spikes
     lcuClient?.setPaused(true);
     setChampOverlayTracking(false);
+    // Loading screen finished & spawned in fountain -> hide the 10-card loading overlay immediately
+    if (loadingOverlayState.visible) {
+      setLoadingOverlay({ visible: false, data: null });
+    }
     // Auto-hide the floating champ select window in-game so 0 overlays sit over LOL during normal gameplay
     if (champWin && !champWin.isDestroyed() && champWin.isVisible()) {
       champWin.hide();
@@ -608,11 +658,14 @@ async function handleLiveGameUpdate(snapshot: LiveGameSnapshot): Promise<void> {
   broadcast('event:status', statusState);
 }
 
-async function toggleGuideDrawer(forceState?: boolean): Promise<boolean> {
+async function toggleGuideDrawer(
+  forceState?: boolean,
+  preferredTab?: 'guide' | 'match',
+): Promise<boolean> {
   guideOpen = forceState !== undefined ? forceState : !guideOpen;
   const champId = statusState.currentChampionId ?? champSelectState.myChampionId ?? 157;
   const detail = guideOpen ? await dataService.getChampionDetail(champId).catch(() => null) : null;
-  broadcast('event:guideToggle', { open: guideOpen, detail });
+  broadcast('event:guideToggle', { open: guideOpen, detail, tab: preferredTab });
   if (guideWin && !guideWin.isDestroyed()) {
     if (guideOpen) {
       showOverlayWindow(guideWin, true);
@@ -715,6 +768,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle('app:getSettings', () => settingsStore.get());
   ipcMain.handle('champ:getState', () => champSelectState);
   ipcMain.handle('overlay:getState', () => overlayState);
+  ipcMain.handle('overlay:getLoadingState', () => loadingOverlayState);
 
   ipcMain.handle('data:getSummaries', (_e, force: boolean) =>
     dataService.getChampionSummaries(force),
@@ -781,9 +835,14 @@ function registerIpcHandlers(): void {
   });
   ipcMain.handle('cache:clearAll', () => {
     const stats = dataService.clearAllCache();
+    matchHistoryService?.clearCache();
     rebuildTrayMenu();
     return stats;
   });
+
+  ipcMain.handle('match:getPlayers', (_e, force = false) =>
+    matchHistoryService.fetchMatchPlayers(force),
+  );
 
   ipcMain.handle('updater:getState', () => appUpdater.getState());
   ipcMain.handle('updater:setServerUrl', (_e, url: string) => {
@@ -940,6 +999,7 @@ async function bootstrap(): Promise<void> {
   }
 
   lcuClient = new LcuClient((snap) => void handleLcuUpdate(snap));
+  matchHistoryService = new MatchHistoryService(lcuClient, dataService);
   liveClient = new LiveClient((snap) => void handleLiveGameUpdate(snap));
   lcuClient.start();
   liveClient.start();

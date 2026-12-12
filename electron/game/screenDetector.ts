@@ -19,7 +19,7 @@ import {
 } from './winOcr';
 
 const IDLE_INTERVAL_MS = 1200; // Ultra-light GDI 16x16 probe (<1ms, 0 GPU stall)
-const ACTIVE_INTERVAL_MS = 650; // Reroll / close tracking (<1ms, 0 GPU stall)
+const ACTIVE_INTERVAL_MS = 850; // Direct OCR check while popup is open (~50ms, 100% catches every reroll!)
 
 interface CardLayout {
   iconBoxes: NormalizedBox[];
@@ -218,91 +218,44 @@ export class ScreenDetector {
         return;
       }
 
-      // Active popup: fast <2ms dual-check on BOTH iconBox & titleBox hashes (tight <=3 threshold)
-      // Checking icon + title together ensures 4-char -> 4-char rerolls are ALWAYS detected!
-      const layout = this.lastLayout ?? this.getLayout(false);
-      const [iconProbes, titleProbes] = await Promise.all([
-        probeScreenBoxes(layout.iconBoxes.map(toPhysicalRect)),
-        probeScreenBoxes(layout.titleBoxes.map(toPhysicalRect)),
-      ]);
-
-      const unchangedMask = layout.titleBoxes.map((_, i) => {
-        const prevIcon = this.lastIconHashes[i];
-        const prevTitle = this.lastTitleHashes[i];
-        const currIcon = iconProbes[i]?.hash;
-        const currTitle = titleProbes[i]?.hash;
-        if (!prevIcon || !prevTitle || !currIcon || !currTitle) return false;
-        return (
-          hammingDistanceHex(prevIcon, currIcon) <= 5 &&
-          hammingDistanceHex(prevTitle, currTitle) <= 3
-        );
-      });
-
-      const anyChanged = unchangedMask.some((same) => !same);
-      if (!anyChanged) return; // Nothing changed (still looking at the same cards)
-
-      // Something changed -> check if popup closed or if a card is mid-reroll animation
+      // Active popup: check if popup closed first (<1ms), then directly OCR all title boxes (~50ms)
+      // so EVERY reroll (even same-length/same-icon or Gold->Prismatic) is 100% caught!
       if (!border.popupLikely) {
         this.hideAfterClose();
         return;
       }
 
-      // Wait 260ms for the in-game reroll flip/flash animation to settle before running OCR
-      await new Promise((r) => setTimeout(r, 260));
-      if (!this.running) return;
-
-      // Re-check border after settle in case the user actually clicked & closed the popup
-      const settledBorder = await this.detectLayoutViaBorders();
-      if (!settledBorder.popupLikely) {
+      const layout = this.lastLayout ?? this.getLayout(border.useFourCards);
+      const freshTexts = await scanScreenTitleBoxes(layout.titleBoxes.map(toPhysicalRect));
+      if (freshTexts.some((t) => isStatAnvilText(t))) {
         this.hideAfterClose();
         return;
       }
 
-      // Only OCR the changed slot(s)! Unchanged cards keep their exact previous result.
-      const changedIndices: number[] = [];
-      const changedRects: PixelRect[] = [];
+      // Determine whether any slot recognized a NEW augment ID (ignore empty hover/animation frames)
+      let anyChanged = false;
+      let validCount = 0;
       for (let i = 0; i < layout.titleBoxes.length; i++) {
-        if (!unchangedMask[i]) {
-          changedIndices.push(i);
-          changedRects.push(toPhysicalRect(layout.titleBoxes[i]));
+        const m = matchAugmentByText(freshTexts[i] ?? '', this.augmentMetaCache);
+        const prevId = this.lastRawSlots[i]?.augment?.id ?? null;
+        if (m && m.confidence >= 0.58) {
+          validCount++;
+          if (m.augmentId !== prevId) {
+            anyChanged = true;
+          }
+        } else if (prevId) {
+          validCount++;
         }
       }
 
-      const [freshTexts, settledIconProbes, settledTitleProbes] = await Promise.all([
-        scanScreenTitleBoxes(changedRects),
-        probeScreenBoxes(layout.iconBoxes.map(toPhysicalRect)),
-        probeScreenBoxes(layout.titleBoxes.map(toPhysicalRect)),
-      ]);
-
-      const mergedTexts = layout.titleBoxes.map((_, i) => {
-        const idx = changedIndices.indexOf(i);
-        return idx >= 0 ? (freshTexts[idx] ?? '') : '';
-      });
-
-      const anyValidChanged = freshTexts.some(
-        (t) => matchAugmentByText(t, this.augmentMetaCache) !== null,
-      );
-      const unchangedValidCount = unchangedMask.filter(
-        (same, i) => same && Boolean(this.lastRawSlots[i]?.augment),
-      ).length;
-
-      if (!anyValidChanged && unchangedValidCount < 2) {
+      if (validCount === 0) {
         this.hideAfterClose();
         return;
       }
 
-      // Update hashes ONLY for slots that matched cleanly; if a slot was mid-animation and missed,
-      // leave its old hash so the very next tick (650ms later) automatically retries it!
-      for (let i = 0; i < layout.titleBoxes.length; i++) {
-        if (unchangedMask[i]) continue;
-        const matchedNow = matchAugmentByText(mergedTexts[i], this.augmentMetaCache) !== null;
-        if (matchedNow) {
-          this.lastIconHashes[i] = settledIconProbes[i]?.hash ?? '';
-          this.lastTitleHashes[i] = settledTitleProbes[i]?.hash ?? '';
-        }
+      if (anyChanged) {
+        await this.emitFromTexts(freshTexts, layout, 'auto', true);
       }
-
-      await this.emitFromTexts(mergedTexts, layout, 'auto', unchangedMask);
     } catch (err) {
       this.onLog?.(`[ScreenDetector] tick error: ${String(err)}`);
     } finally {
@@ -417,7 +370,7 @@ export class ScreenDetector {
     texts: string[],
     layout: CardLayout,
     source: 'auto' | 'manual',
-    unchangedMask?: boolean[],
+    preserveOnMiss = false,
   ): Promise<void> {
     const cal = this.getCalibration();
     const champId = this.currentChampionId ?? 157;
@@ -426,9 +379,6 @@ export class ScreenDetector {
 
     const rawSlots: RawDetectedSlot[] = layout.titleBoxes.map((_, slotIndex) => {
       const overlayBox = layout.overlayAnchors[slotIndex];
-      if (unchangedMask?.[slotIndex] && this.lastRawSlots[slotIndex]?.augment) {
-        return { ...this.lastRawSlots[slotIndex], overlayBox };
-      }
 
       const ocrMatch = matchAugmentByText(texts[slotIndex] ?? '', this.augmentMetaCache);
       if (ocrMatch && ocrMatch.confidence >= 0.58) {
@@ -442,7 +392,7 @@ export class ScreenDetector {
       }
 
       // Never overwrite an already-recognized augment with NONE during hover/animation flicker!
-      if (unchangedMask && this.lastRawSlots[slotIndex]?.augment) {
+      if (preserveOnMiss && this.lastRawSlots[slotIndex]?.augment) {
         return { ...this.lastRawSlots[slotIndex], overlayBox };
       }
 

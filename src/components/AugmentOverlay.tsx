@@ -56,11 +56,16 @@ export function AugmentOverlay({ state }: Props) {
           <div key={card.slotIndex} className={cls} style={style}>
             <div className="aug-header">
               <span className={`aug-badge-pill ${card.badge}`}>{card.badgeLabel}</span>
-              {card.augment && (
-                <span className={`tier-badge tier-${card.augment.tier}`}>
-                  {tierLabel(card.augment.tier)}
-                </span>
-              )}
+              <div className="aug-header-right">
+                {card.augment && (
+                  <span className="aug-name-inline">{card.augment.name}</span>
+                )}
+                {card.augment && (
+                  <span className={`tier-badge tier-${card.augment.tier}`}>
+                    {tierLabel(card.augment.tier)}
+                  </span>
+                )}
+              </div>
             </div>
 
             <div className="aug-reason">{card.reason}</div>

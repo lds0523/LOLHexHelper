@@ -17,16 +17,23 @@ export function tierLabel(tier: number): string {
   return map[tier] ?? '-';
 }
 
+function rarityWeight(rarity: Rarity): number {
+  if (rarity === 8) return 26; // 棱彩跨品质基础优势（约 1.5~2 个梯队）
+  if (rarity === 4) return 13; // 黄金跨品质基础优势（约 1 个梯队）
+  return 0;
+}
+
 /**
- * Compute a composite recommendation score for comparing 3 offered augments.
- * Weights OP.GG tier & performance heavily, with a small tie-breaker for popularity & CN grade.
+ * Compute a composite recommendation score for comparing 3-4 offered augments.
+ * Includes rarity weighting so cross-rarity rerolls (e.g. Gold -> Prismatic) are fairly compared,
+ * while remaining completely neutral when all offered cards share the same rarity.
  */
 function compositeScore(a: AugmentView): number {
   const tierBonus = Math.max(0, 6 - a.tier) * 14;
   const perfBonus = a.performance;
   const popBonus = Math.min(a.popular, 15) * 0.6;
   const cnBonus = a.cnGrade === 'S' || a.cnGrade === 'S+' ? 6 : a.cnGrade === 'A' ? 3 : 0;
-  return tierBonus + perfBonus + popBonus + cnBonus;
+  return tierBonus + perfBonus + popBonus + cnBonus + rarityWeight(a.rarity);
 }
 
 export interface RawDetectedSlot {
@@ -49,6 +56,9 @@ export function evaluateAugmentTriple(
   const bestSlotIndex = valid[0]?.slot.slotIndex ?? -1;
   const bestAug = valid[0]?.slot.augment ?? null;
   const secondAug = valid[1]?.slot.augment ?? null;
+  const rarities = new Set(valid.map((v) => v.slot.augment.rarity));
+  const hasMixedRarity = rarities.size > 1;
+  const maxRarity = valid.reduce((m, v) => Math.max(m, v.slot.augment.rarity), 1);
 
   return slots.map((slot) => {
     const aug = slot.augment;
@@ -79,18 +89,24 @@ export function evaluateAugmentTriple(
 
     if (isBest) {
       badge = 'best';
-      badgeLabel = aug.tier <= 1 ? '🏆 最优必拿' : '🏆 三选一最优';
-      if (aug.rarityRank <= 5) {
+      badgeLabel = aug.tier <= 1 || (hasMixedRarity && aug.rarity === 8 && aug.tier <= 2)
+        ? '🏆 最优必拿'
+        : '🏆 本轮最优';
+      if (hasMixedRarity && aug.rarity === maxRarity) {
+        reasons.push(`✨ 跨品质优势 · ${rName}第 ${aug.rarityRank}/${aug.rarityTotal}`);
+      } else if (hasMixedRarity && aug.rarity < maxRarity) {
+        reasons.push(`${rName}${tName}适配度胜过低阶高品`);
+      } else if (aug.rarityRank <= 5) {
         reasons.push(`${championName}${rName}第 ${aug.rarityRank}/${aug.rarityTotal}`);
       } else {
         reasons.push(`${rName}梯队第 ${aug.rarityRank}`);
       }
-      if (perfDiff >= 3) {
+      if (!hasMixedRarity && perfDiff >= 3) {
         reasons.push(`表现分领先次选 +${perfDiff}`);
       } else if (aug.popular >= 4) {
         reasons.push('高人气稳妥首推');
       } else if (aug.performance >= 60) {
-        reasons.push('综合表现三者最高');
+        reasons.push('综合表现本轮最高');
       }
     } else if (aug.tier <= 1 && aug.popular < 2.2) {
       badge = 'niche';

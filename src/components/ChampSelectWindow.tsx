@@ -1,15 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type {
   AppSettings,
   CacheStats,
-  ChampionDetailData,
-  ChampionSummary,
   ChampSelectState,
   GameConnectionStatus,
   HotkeyConfig,
   HotkeyRegistrationStatus,
   UpdateState,
 } from '../../shared/types';
+import { MatchHistoryView } from './MatchHistoryView';
 
 function eventToAccelerator(e: React.KeyboardEvent): string | null {
   const key = e.key;
@@ -59,16 +58,13 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-type TabKey = 'champselect' | 'lookup' | 'settings';
+type TabKey = 'champselect' | 'match' | 'settings';
 
 export function ChampSelectWindow() {
   const [tab, setTab] = useState<TabKey>('champselect');
   const [status, setStatus] = useState<GameConnectionStatus | null>(null);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [champSelect, setChampSelect] = useState<ChampSelectState | null>(null);
-  const [summaries, setSummaries] = useState<ChampionSummary[]>([]);
-  const [lookupQuery, setLookupQuery] = useState('');
-  const [lookupDetail, setLookupDetail] = useState<ChampionDetailData | null>(null);
   const [cacheStats, setCacheStats] = useState<CacheStats | null>(null);
   const [hotkeyStatus, setHotkeyStatus] = useState<HotkeyRegistrationStatus | null>(null);
   const [updateState, setUpdateState] = useState<UpdateState | null>(null);
@@ -86,7 +82,6 @@ export function ChampSelectWindow() {
     void window.lolHelper.getHotkeyStatus().then(setHotkeyStatus);
     void window.lolHelper.getUpdateState().then(setUpdateState);
     void window.lolHelper.getChampSelectState().then(setChampSelect);
-    void window.lolHelper.getChampionSummaries().then(setSummaries);
     void refreshCacheStats();
 
     const offStatus = window.lolHelper.onStatusUpdate(setStatus);
@@ -103,34 +98,10 @@ export function ChampSelectWindow() {
     };
   }, []);
 
-  const filteredSummaries = useMemo(() => {
-    const q = lookupQuery.trim().toLowerCase();
-    if (!q) return summaries.slice(0, 60);
-    return summaries
-      .filter(
-        (c) =>
-          c.name.toLowerCase().includes(q) ||
-          c.title.toLowerCase().includes(q) ||
-          c.key.toLowerCase().includes(q),
-      )
-      .slice(0, 60);
-  }, [summaries, lookupQuery]);
-
   const handleSelectPreview = async (championId: number) => {
     setBusyMsg('正在加载英雄数据...');
     try {
       await window.lolHelper.selectPreviewChampion(championId);
-      await refreshCacheStats();
-    } finally {
-      setBusyMsg('');
-    }
-  };
-
-  const handleLookupSelect = async (championId: number) => {
-    setBusyMsg('正在加载英雄数据...');
-    try {
-      const d = await window.lolHelper.getChampionDetail(championId);
-      setLookupDetail(d);
       await refreshCacheStats();
     } finally {
       setBusyMsg('');
@@ -172,10 +143,10 @@ export function ChampSelectWindow() {
           选人 / 备战席
         </button>
         <button
-          className={`hub-tab ${tab === 'lookup' ? 'active' : ''}`}
-          onClick={() => setTab('lookup')}
+          className={`hub-tab ${tab === 'match' ? 'active' : ''}`}
+          onClick={() => setTab('match')}
         >
-          英雄速查 ({summaries.length})
+          对局战绩
         </button>
         <button
           className={`hub-tab ${tab === 'settings' ? 'active' : ''}`}
@@ -403,82 +374,7 @@ export function ChampSelectWindow() {
           </>
         )}
 
-        {tab === 'lookup' && (
-          <>
-            <input
-              className="search-input"
-              placeholder="输入英雄中文名、称号或英文名（如 亚索 / Yasuo）"
-              value={lookupQuery}
-              onChange={(e) => setLookupQuery(e.target.value)}
-            />
-
-            {lookupDetail && (
-              <div className="section-card">
-                <div className="section-title">
-                  <span>{lookupDetail.champion.name} · 强势海克斯 Top 6</span>
-                  <button className="btn icon-btn" onClick={() => setLookupDetail(null)}>
-                    返回列表
-                  </button>
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                  {lookupDetail.augments.slice(0, 6).map((aug) => (
-                    <div key={aug.id} className="aug-list-row" title={aug.desc}>
-                      {aug.smallIcon && (
-                        <img className="aug-icon-sm" src={aug.smallIcon} alt={aug.name} />
-                      )}
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: 12, fontWeight: 700 }}>
-                          <span className={`rarity-dot rarity-${aug.rarity}`} />
-                          {aug.name}
-                        </div>
-                        <div style={{ fontSize: 11, color: '#93a1b5' }}>
-                          同品质 #{aug.rarityRank} · 表现 {aug.performance.toFixed(1)} · 选率{' '}
-                          {aug.popular.toFixed(1)}%
-                        </div>
-                      </div>
-                      <span className={`tier-badge tier-${aug.tier}`}>{tierLabel(aug.tier)}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="section-card">
-              <div className="section-title">
-                <span>海克斯大乱斗全英雄梯队</span>
-                <span>OP.GG + 国服 101</span>
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                {filteredSummaries.map((c) => (
-                  <div
-                    key={c.championId}
-                    className="champ-row"
-                    onClick={() => void handleLookupSelect(c.championId)}
-                  >
-                    <img className="champ-avatar" src={c.icon} alt={c.name} />
-                    <div style={{ flex: 1 }}>
-                      <div style={{ fontSize: 13, fontWeight: 700 }}>
-                        {c.name}{' '}
-                        <span style={{ fontSize: 11, color: '#93a1b5', fontWeight: 400 }}>
-                          {c.title}
-                        </span>
-                      </div>
-                      <div style={{ fontSize: 11, color: '#93a1b5' }}>
-                        排名 #{c.opggRank ?? '-'} · 国服胜率{' '}
-                        <span style={{ color: winRateColor(c.cnWinRate), fontWeight: 700 }}>
-                          {c.cnWinRate ? `${c.cnWinRate}%` : '-'}
-                        </span>
-                      </div>
-                    </div>
-                    <span className={`tier-badge tier-${c.opggTier ?? 5}`}>
-                      {tierLabel(c.opggTier)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </>
-        )}
+        {tab === 'match' && <MatchHistoryView active={tab === 'match'} />}
 
         {tab === 'settings' && (
           <>
@@ -603,8 +499,7 @@ export function ChampSelectWindow() {
                     setBusyMsg('正在刷新排行缓存...');
                     const next = await window.lolHelper.clearRankingCache();
                     setCacheStats(next);
-                    const fresh = await window.lolHelper.getChampionSummaries(true);
-                    setSummaries(fresh);
+                    await window.lolHelper.getChampionSummaries(true);
                     await refreshCacheStats();
                     setBusyMsg('');
                   }}

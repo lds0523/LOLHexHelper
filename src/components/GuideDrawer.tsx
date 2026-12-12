@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ChampionDetailData, Rarity } from '../../shared/types';
+import { MatchHistoryView } from './MatchHistoryView';
 
 function tierLabel(tier: number): string {
   const map: Record<number, string> = { 0: 'S+', 1: 'S', 2: 'A', 3: 'B', 4: 'C', 5: 'D' };
@@ -9,13 +10,27 @@ function tierLabel(tier: number): string {
 interface Props {
   open: boolean;
   detail: ChampionDetailData | null;
+  preferredTab?: 'guide' | 'match';
   standalone?: boolean;
   onClose: () => void;
 }
 
-export function GuideDrawer({ open, detail, standalone = false, onClose }: Props) {
+export function GuideDrawer({
+  open,
+  detail,
+  preferredTab,
+  standalone = false,
+  onClose,
+}: Props) {
+  const [subTab, setSubTab] = useState<'guide' | 'match'>('guide');
   const [rarityFilter, setRarityFilter] = useState<'all' | Rarity>('all');
   const [query, setQuery] = useState('');
+
+  useEffect(() => {
+    if (preferredTab) {
+      setSubTab(preferredTab);
+    }
+  }, [preferredTab, open]);
 
   if (!open) return null;
 
@@ -73,8 +88,25 @@ export function GuideDrawer({ open, detail, standalone = false, onClose }: Props
           </button>
         </div>
 
+        <div className="hub-tabs">
+          <button
+            className={`hub-tab ${subTab === 'guide' ? 'active' : ''}`}
+            onClick={() => setSubTab('guide')}
+          >
+            英雄攻略
+          </button>
+          <button
+            className={`hub-tab ${subTab === 'match' ? 'active' : ''}`}
+            onClick={() => setSubTab('match')}
+          >
+            对局战绩 (20场)
+          </button>
+        </div>
+
         <div className="guide-body">
-          {detail?.cnBuild && (
+          {subTab === 'match' && <MatchHistoryView active={open && subTab === 'match'} />}
+
+          {subTab === 'guide' && detail?.cnBuild && (
             <div className="section-card">
               <div className="section-title">
                 <span>国服 101 推荐出装与加点</span>
@@ -162,6 +194,7 @@ export function GuideDrawer({ open, detail, standalone = false, onClose }: Props
             </div>
           )}
 
+          {subTab === 'guide' && (
           <div className="section-card" style={{ flex: 1 }}>
             <div className="section-title">
               <span>完整海克斯强化榜单 ({filteredAugments.length})</span>
@@ -225,6 +258,7 @@ export function GuideDrawer({ open, detail, standalone = false, onClose }: Props
               ))}
             </div>
           </div>
+          )}
       </div>
     </div>
   );

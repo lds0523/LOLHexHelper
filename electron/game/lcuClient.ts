@@ -13,6 +13,7 @@ interface LcuCredentials {
 export interface LcuChampSelectSnapshot {
   connected: boolean;
   needsAdmin: boolean;
+  gameflowPhase: string;
   inChampSelect: boolean;
   myChampionId: number | null;
   cardChampionIds: number[];
@@ -116,7 +117,14 @@ export class LcuClient {
     return { creds: null, needsAdmin: processExists };
   }
 
-  private request<T>(endpoint: string): Promise<T> {
+  async ensureConnected(): Promise<boolean> {
+    if (this.creds) return true;
+    const discovered = await this.discoverCredentials();
+    this.creds = discovered.creds;
+    return Boolean(this.creds);
+  }
+
+  request<T>(endpoint: string): Promise<T> {
     return new Promise((resolve, reject) => {
       if (!this.creds) {
         reject(new Error('No LCU credentials'));
@@ -179,6 +187,7 @@ export class LcuClient {
         this.emitIfChanged({
           connected: false,
           needsAdmin: discovered.needsAdmin,
+          gameflowPhase: 'None',
           inChampSelect: false,
           myChampionId: null,
           cardChampionIds: [],
@@ -195,6 +204,7 @@ export class LcuClient {
         this.emitIfChanged({
           connected: true,
           needsAdmin: false,
+          gameflowPhase: phase,
           inChampSelect: false,
           myChampionId: null,
           cardChampionIds: [],
@@ -250,6 +260,7 @@ export class LcuClient {
       this.emitIfChanged({
         connected: true,
         needsAdmin: false,
+        gameflowPhase: 'ChampSelect',
         inChampSelect: true,
         myChampionId: myChampionId && myChampionId > 0 ? myChampionId : null,
         cardChampionIds,
@@ -263,6 +274,7 @@ export class LcuClient {
       this.emitIfChanged({
         connected: false,
         needsAdmin: false,
+        gameflowPhase: 'None',
         inChampSelect: false,
         myChampionId: null,
         cardChampionIds: [],

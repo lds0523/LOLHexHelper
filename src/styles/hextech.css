@@ -152,7 +152,25 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
+}
+
+.aug-header-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  justify-content: flex-end;
+}
+
+.aug-name-inline {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--hex-gold-bright);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 118px;
 }
 
 .aug-title-row {
@@ -745,6 +763,272 @@ body,
   border-radius: 5px;
   border: 1px solid rgba(200, 170, 110, 0.55);
   object-fit: cover;
+}
+
+/* ==================== MATCH HISTORY (20 GAMES) ==================== */
+.match-player-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(7, 16, 32, 0.72);
+  border: 1px solid rgba(200, 170, 110, 0.22);
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+.match-player-card:hover {
+  border-color: rgba(200, 170, 110, 0.5);
+  background: rgba(14, 28, 52, 0.85);
+}
+.match-player-card.is-me {
+  border-color: rgba(10, 200, 185, 0.65);
+}
+
+.match-player-top {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.match-champ-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1.5px solid var(--hex-gold);
+  object-fit: cover;
+  flex-shrink: 0;
+}
+.match-champ-icon.placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(200, 170, 110, 0.12);
+  color: var(--hex-muted);
+  font-weight: 800;
+}
+
+.match-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.match-player-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--hex-gold-bright);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.match-me-tag {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(10, 200, 185, 0.24);
+  color: #6df7eb;
+}
+
+.match-premade-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 0 5px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.match-premade-pill.g1 {
+  background: rgba(244, 197, 83, 0.2);
+  color: #f4c553;
+  border: 1px solid rgba(244, 197, 83, 0.45);
+}
+.match-premade-pill.g2 {
+  background: rgba(208, 125, 255, 0.2);
+  color: #e2a8ff;
+  border: 1px solid rgba(208, 125, 255, 0.45);
+}
+
+.match-team-compare {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 11px;
+  border-radius: 8px;
+  background: rgba(15, 31, 56, 0.85);
+  border: 1px solid rgba(200, 170, 110, 0.3);
+  font-size: 12px;
+}
+
+.match-rank-pill {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(200, 170, 110, 0.16);
+  color: var(--hex-gold);
+  white-space: nowrap;
+}
+
+.match-stat-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 3px;
+  font-size: 11px;
+}
+
+.match-streak {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 0 5px;
+  border-radius: 999px;
+}
+.match-streak.win {
+  background: rgba(46, 229, 157, 0.18);
+  color: #2ee59d;
+}
+.match-streak.loss {
+  background: rgba(255, 107, 122, 0.18);
+  color: #ff6b7a;
+}
+
+.match-outcome-strip {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+}
+
+.outcome-dot {
+  flex: 1;
+  max-width: 14px;
+  height: 5px;
+  border-radius: 2px;
+}
+.outcome-dot.w {
+  background: #2ee59d;
+}
+.outcome-dot.l {
+  background: #ff5c6c;
+}
+
+.match-games-detail {
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(200, 170, 110, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.match-game-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+}
+
+.game-wl {
+  font-weight: 800;
+  width: 16px;
+  text-align: center;
+}
+.game-wl.w {
+  color: #2ee59d;
+}
+.game-wl.l {
+  color: #ff6b7a;
+}
+
+.game-mini-icon {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+}
+
+.game-champ-name {
+  color: #e6ecf5;
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.game-kda {
+  color: var(--hex-gold-bright);
+  font-weight: 700;
+}
+
+.game-queue {
+  color: var(--hex-muted);
+  font-size: 10px;
+}
+
+/* ==================== LOADING SCREEN 10-CARD OVERLAY ==================== */
+.loading-card-badge {
+  position: absolute;
+  transform: translateX(-50%);
+  width: 14.2%;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(7, 15, 30, 0.88);
+  border: 1px solid rgba(200, 170, 110, 0.52);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.78);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  pointer-events: none;
+}
+
+.loading-card-badge.is-me {
+  border-color: var(--hex-cyan);
+  box-shadow: 0 0 12px rgba(10, 200, 185, 0.42);
+}
+
+.loading-card-badge.premade-g1 {
+  border-color: rgba(244, 197, 83, 0.8);
+}
+
+.loading-card-badge.premade-g2 {
+  border-color: rgba(208, 125, 255, 0.8);
+}
+
+.loading-badge-row1 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.loading-wr {
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.loading-wl {
+  font-size: 11px;
+  color: #e6ecf5;
+  font-weight: 600;
+}
+
+.loading-rank {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--hex-gold);
+  white-space: nowrap;
+}
+
+.loading-badge-row2 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 10px;
+  color: #93a1b5;
 }
 
 .client-aug-title {

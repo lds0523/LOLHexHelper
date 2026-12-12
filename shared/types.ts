@@ -205,6 +205,62 @@ export interface UpdateState {
   updateServerUrl: string;
 }
 
+export interface PlayerRecentGame {
+  gameId: number;
+  championId: number;
+  championName: string;
+  championIcon: string;
+  win: boolean;
+  kills: number;
+  deaths: number;
+  assists: number;
+  queueLabel: string;
+}
+
+export interface PlayerMatchSummary {
+  puuid: string;
+  displayName: string; // e.g. 昵称#12345
+  championId: number;
+  championName: string;
+  championIcon: string;
+  isMe: boolean;
+  rankText: string; // e.g. 翡翠 IV / 未定级
+  wins: number;
+  losses: number;
+  totalGames: number;
+  winRate: number | null; // 0-100
+  avgKills: number;
+  avgDeaths: number;
+  avgAssists: number;
+  kda: number;
+  streak: number; // >0 win streak, <0 loss streak
+  recentOutcomes: boolean[]; // newest first, up to 20 ARAM/KIWI games
+  recentGames: PlayerRecentGame[];
+  /** Premade squad ID within the same team (1 = 车队A, 2 = 车队B) */
+  premadeGroup?: number;
+  premadeSize?: number;
+  privacyHidden: boolean;
+  cachedAt: number;
+}
+
+export interface MatchPlayersState {
+  phase: 'idle' | 'champselect' | 'ingame';
+  allyTeam: PlayerMatchSummary[];
+  enemyTeam: PlayerMatchSummary[];
+  /** Exact loading-screen top row (Blue / teamOne) and bottom row (Red / teamTwo) */
+  topRowTeam: PlayerMatchSummary[];
+  bottomRowTeam: PlayerMatchSummary[];
+  allyAvgWinRate: number | null;
+  enemyAvgWinRate: number | null;
+  updatedAt: number;
+  error?: string;
+}
+
+export interface LoadingOverlayState {
+  visible: boolean;
+  data: MatchPlayersState | null;
+}
+
 export interface AppSettings {
   settingsVersion?: number;
   champSelectBounds: { x: number; y: number; width: number; height: number } | null;
