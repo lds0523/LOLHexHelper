@@ -1,6 +1,6 @@
 import type { LoadingOverlayState, PlayerMatchSummary } from '../../shared/types';
 
-const CARD_CENTERS_X = [16.6, 33.3, 50.0, 66.7, 83.4];
+const CARD_CENTERS_X = [17.4, 33.7, 50.0, 66.3, 82.6];
 
 function wrColor(wr: number | null): string {
   if (wr === null) return '#9aa6b8';
@@ -95,7 +95,7 @@ export function LoadingCardsOverlay({ state }: Props) {
           key={`top-${player.puuid || idx}`}
           player={player}
           leftPct={CARD_CENTERS_X[idx] ?? 50}
-          topPct={31.8}
+          topPct={32.2}
         />
       ))}
 
@@ -104,7 +104,7 @@ export function LoadingCardsOverlay({ state }: Props) {
           key={`bot-${player.puuid || idx}`}
           player={player}
           leftPct={CARD_CENTERS_X[idx] ?? 50}
-          topPct={79.8}
+          topPct={81.2}
         />
       ))}
     </>

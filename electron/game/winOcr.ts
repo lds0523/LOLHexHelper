@@ -16,6 +16,8 @@ export interface BoxProbe {
   hash: string; // 16-char hex perceptual signature for reroll/change detection
 }
 
+export type ForegroundKind = 'game' | 'client' | 'self' | 'other';
+
 export interface ClientWindowRect {
   visible: boolean;
   x: number;
@@ -43,6 +45,7 @@ $null = [Windows.Storage.Streams.DataWriter, Windows.Storage.Streams, ContentTyp
 
 Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @"
 using System;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
@@ -58,10 +61,33 @@ public static class FastGdi {
   private static extern bool IsIconic(IntPtr hWnd);
   [DllImport("user32.dll")]
   private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+  [DllImport("user32.dll")]
+  private static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")]
+  private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
   [StructLayout(LayoutKind.Sequential)]
   private struct RECT { public int Left, Top, Right, Bottom; }
 
-  public static string GetLeagueClientRect() {
+  public static string GetForegroundKind(int selfPid) {
+    try {
+      IntPtr fg = GetForegroundWindow();
+      if (fg == IntPtr.Zero) return "other";
+      uint pid = 0;
+      GetWindowThreadProcessId(fg, out pid);
+      if (pid == 0) return "other";
+      if ((int)pid == selfPid) return "self";
+      string name = Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant();
+      if (name == "league of legends") return "game";
+      if (name == "leagueclientux" || name == "leagueclient") return "client";
+      return "other";
+    } catch {
+      return "other";
+    }
+  }
+
+  public static string GetLeagueClientRect(int selfPid) {
+    string fg = GetForegroundKind(selfPid);
+    if (fg != "client" && fg != "self") return "0,0,0,0,0";
     IntPtr h = FindWindow("RCLIENT", null);
     if (h == IntPtr.Zero || !IsWindowVisible(h) || IsIconic(h)) return "0,0,0,0,0";
     RECT r;
@@ -185,8 +211,16 @@ while ($true) {
 
   if ($cmd -eq "CLIENT_RECT") {
     $rStr = "0,0,0,0,0"
-    try { $rStr = [FastGdi]::GetLeagueClientRect() } catch {}
+    try { $rStr = [FastGdi]::GetLeagueClientRect([int]$spec) } catch {}
     [Console]::WriteLine("$reqId|$rStr")
+    [Console]::Out.Flush()
+    continue
+  }
+
+  if ($cmd -eq "FG_KIND") {
+    $fg = "other"
+    try { $fg = [FastGdi]::GetForegroundKind([int]$spec) } catch {}
+    [Console]::WriteLine("$reqId|$fg")
     [Console]::Out.Flush()
     continue
   }
@@ -299,15 +333,19 @@ class PersistentScreenOcrWorker {
     return this.readyPromise;
   }
 
-  private async sendCommand(cmd: 'PROBE' | 'SCAN' | 'CLIENT_RECT', rects: PixelRect[]): Promise<string[]> {
-    if (cmd !== 'CLIENT_RECT' && rects.length === 0) return [];
+  private async sendCommand(
+    cmd: 'PROBE' | 'SCAN' | 'CLIENT_RECT' | 'FG_KIND',
+    rects: PixelRect[],
+    rawSpec?: string,
+  ): Promise<string[]> {
+    if (cmd !== 'CLIENT_RECT' && cmd !== 'FG_KIND' && rects.length === 0) return [];
     await this.ensureStarted();
     if (!this.proc || this.proc.killed) return [];
 
     const id = String(++this.reqCounter);
     const spec =
-      cmd === 'CLIENT_RECT'
-        ? '0'
+      cmd === 'CLIENT_RECT' || cmd === 'FG_KIND'
+        ? (rawSpec ?? '0')
         : rects
             .map((r) => `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.w)},${Math.round(r.h)}`)
             .join(';');
@@ -351,7 +389,7 @@ class PersistentScreenOcrWorker {
   }
 
   async getLeagueClientRect(): Promise<ClientWindowRect | null> {
-    const parts = await this.sendCommand('CLIENT_RECT', []);
+    const parts = await this.sendCommand('CLIENT_RECT', [], String(process.pid));
     const raw = parts[0] ?? '';
     const nums = raw.split(',').map(Number);
     if (nums.length < 5 || nums[0] !== 1) return null;
@@ -362,6 +400,13 @@ class PersistentScreenOcrWorker {
       w: nums[3],
       h: nums[4],
     };
+  }
+
+  async getForegroundKind(): Promise<ForegroundKind> {
+    const parts = await this.sendCommand('FG_KIND', [], String(process.pid));
+    const raw = (parts[0] ?? '').trim();
+    if (raw === 'game' || raw === 'client' || raw === 'self') return raw;
+    return 'other';
   }
 
   stop(): void {
@@ -399,6 +444,10 @@ export function scanScreenTitleBoxes(rects: PixelRect[]): Promise<string[]> {
 
 export function getLeagueClientRect(): Promise<ClientWindowRect | null> {
   return worker.getLeagueClientRect();
+}
+
+export function getForegroundKind(): Promise<ForegroundKind> {
+  return worker.getForegroundKind();
 }
 
 export function hammingDistanceHex(a: string, b: string): number {

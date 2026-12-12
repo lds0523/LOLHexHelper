@@ -2,6 +2,8 @@ import https from 'node:https';
 
 export interface LiveGameSnapshot {
   inGame: boolean;
+  /** True only after the loading screen finishes and gameTime starts ticking (>= 2s) */
+  matchStarted: boolean;
   championKey: string | null; // e.g. "Yasuo" or localized championName
   gameMode: string | null;
 }
@@ -36,7 +38,7 @@ export class LiveClient {
       championName?: string;
       rawChampionName?: string;
     }>;
-    gameData?: { gameMode?: string };
+    gameData?: { gameMode?: string; gameTime?: number };
   }> {
     return new Promise((resolve, reject) => {
       const req = https.request(
@@ -101,14 +103,17 @@ export class LiveClient {
         championKey = me.championName;
       }
 
+      const gameTime = data.gameData?.gameTime ?? 0;
       this.emitIfChanged({
         inGame: true,
+        matchStarted: gameTime >= 2,
         championKey,
         gameMode: data.gameData?.gameMode ?? null,
       });
     } catch {
       this.emitIfChanged({
         inGame: false,
+        matchStarted: false,
         championKey: null,
         gameMode: null,
       });

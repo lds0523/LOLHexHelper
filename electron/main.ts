@@ -31,7 +31,7 @@ import { LiveClient, type LiveGameSnapshot } from './game/liveClient';
 import { MatchHistoryService } from './game/matchHistoryService';
 import { NativeHotkeyWatcher, type HotkeyAction } from './game/nativeHotkeyWatcher';
 import { ScreenDetector } from './game/screenDetector';
-import { getLeagueClientRect, stopWinOcr, warmupWinOcr } from './game/winOcr';
+import { getForegroundKind, getLeagueClientRect, stopWinOcr, warmupWinOcr } from './game/winOcr';
 import { ensureLolHAppIcon, getCachedAppIconSync } from './ui/appIcon';
 import { AppUpdater } from './updater/autoUpdater';
 
@@ -62,6 +62,8 @@ const lastHotkeyAt: Record<HotkeyAction, number> = {
 
 let guideOpen = false;
 let loadingShownForCurrentMatch = false;
+let loadingOrderSynced = false;
+let matchHasStarted = false;
 let loadingOverlayState: LoadingOverlayState = { visible: false, data: null };
 let zOrderTimer: NodeJS.Timeout | null = null;
 let hotkeyStatus: HotkeyRegistrationStatus = {
@@ -93,24 +95,63 @@ function hideOverlayWindow(win: BrowserWindow | null): void {
   }
 }
 
+let zOrderCheckInFlight = false;
+let overlaysSuppressedByAltTab = false;
+
 function syncZOrderKeepAlive(): void {
   const anyVisible = overlayState.visible || loadingOverlayState.visible || guideOpen;
   if (anyVisible && !zOrderTimer) {
     zOrderTimer = setInterval(() => {
-      if (overlayState.visible || loadingOverlayState.visible) {
-        if (overlayWin && !overlayWin.isDestroyed()) {
-          overlayWin.setAlwaysOnTop(false);
-          overlayWin.setAlwaysOnTop(true, 'screen-saver');
-        }
-      }
-      if (guideOpen && guideWin && !guideWin.isDestroyed()) {
-        guideWin.setAlwaysOnTop(false);
-        guideWin.setAlwaysOnTop(true, 'screen-saver');
-      }
-    }, 1000);
+      if (zOrderCheckInFlight) return;
+      zOrderCheckInFlight = true;
+      void getForegroundKind()
+        .then((fg) => {
+          const onLol = fg === 'game' || fg === 'self';
+          if (!onLol) {
+            overlaysSuppressedByAltTab = true;
+            if (overlayWin && !overlayWin.isDestroyed()) {
+              overlayWin.setAlwaysOnTop(false);
+              if (overlayWin.isVisible()) overlayWin.hide();
+            }
+            if (guideWin && !guideWin.isDestroyed()) {
+              guideWin.setAlwaysOnTop(false);
+              if (guideWin.isVisible()) guideWin.hide();
+            }
+            return;
+          }
+
+          // Foreground is LOL game (or our own helper window) -> keep overlays above LOL
+          const restoring = overlaysSuppressedByAltTab;
+          overlaysSuppressedByAltTab = false;
+
+          if (overlayState.visible || loadingOverlayState.visible) {
+            if (overlayWin && !overlayWin.isDestroyed()) {
+              if (restoring || !overlayWin.isVisible()) {
+                showOverlayWindow(overlayWin, false);
+              } else {
+                overlayWin.setAlwaysOnTop(false);
+                overlayWin.setAlwaysOnTop(true, 'screen-saver');
+              }
+            }
+          }
+          if (guideOpen && guideWin && !guideWin.isDestroyed()) {
+            if (restoring || !guideWin.isVisible()) {
+              showOverlayWindow(guideWin, true);
+            } else {
+              guideWin.setAlwaysOnTop(false);
+              guideWin.setAlwaysOnTop(true, 'screen-saver');
+            }
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          zOrderCheckInFlight = false;
+        });
+    }, 350);
   } else if (!anyVisible && zOrderTimer) {
     clearInterval(zOrderTimer);
     zOrderTimer = null;
+    overlaysSuppressedByAltTab = false;
   }
 }
 
@@ -375,7 +416,7 @@ function createChampSelectWindow(): void {
     transparent: true,
     frame: false,
     resizable: true,
-    alwaysOnTop: true,
+    alwaysOnTop: false,
     skipTaskbar: false,
     show: true,
     webPreferences: {
@@ -385,7 +426,6 @@ function createChampSelectWindow(): void {
     },
   });
 
-  champWin.setAlwaysOnTop(true, 'floating');
   void champWin.loadURL(rendererUrl('champselect'));
 
   let saveBoundsTimer: NodeJS.Timeout | null = null;
@@ -525,11 +565,11 @@ async function handleLcuUpdate(snapshot: LcuChampSelectSnapshot): Promise<void> 
     broadcast('event:champSelect', champSelectState);
     setChampOverlayTracking(false);
 
-    // Loading screen detected (GameStart / InProgress before LiveClient spawns on bridge):
+    // Loading screen detected (GameStart / InProgress before gameTime >= 2s on the bridge):
     // Fetch 10-player ARAM stats & premades and render directly inside the 10 loading-screen cards!
     if (
       (snapshot.gameflowPhase === 'GameStart' || snapshot.gameflowPhase === 'InProgress') &&
-      !statusState.liveClientConnected &&
+      !matchHasStarted &&
       !loadingShownForCurrentMatch
     ) {
       loadingShownForCurrentMatch = true;
@@ -537,7 +577,7 @@ async function handleLcuUpdate(snapshot: LcuChampSelectSnapshot): Promise<void> 
         .fetchMatchPlayers(false)
         .then((data) => {
           if (
-            !statusState.liveClientConnected &&
+            !matchHasStarted &&
             (data.topRowTeam.length > 0 || data.bottomRowTeam.length > 0)
           ) {
             setLoadingOverlay({ visible: true, data });
@@ -549,6 +589,8 @@ async function handleLcuUpdate(snapshot: LcuChampSelectSnapshot): Promise<void> 
       snapshot.gameflowPhase !== 'InProgress'
     ) {
       loadingShownForCurrentMatch = false;
+      loadingOrderSynced = false;
+      matchHasStarted = false;
       if (loadingOverlayState.visible) {
         setLoadingOverlay({ visible: false, data: null });
       }
@@ -558,6 +600,8 @@ async function handleLcuUpdate(snapshot: LcuChampSelectSnapshot): Promise<void> 
 
   // Entered a fresh ChampSelect -> reset loading screen trigger for the upcoming match
   loadingShownForCurrentMatch = false;
+  loadingOrderSynced = false;
+  matchHasStarted = false;
   if (loadingOverlayState.visible) {
     setLoadingOverlay({ visible: false, data: null });
   }
@@ -623,9 +667,26 @@ async function handleLiveGameUpdate(snapshot: LiveGameSnapshot): Promise<void> {
     // Pause LCU PowerShell discovery while in-game to guarantee 0 background CPU spikes
     lcuClient?.setPaused(true);
     setChampOverlayTracking(false);
-    // Loading screen finished & spawned in fountain -> hide the 10-card loading overlay immediately
-    if (loadingOverlayState.visible) {
-      setLoadingOverlay({ visible: false, data: null });
+    // Only hide the 10-card loading overlay AFTER gameTime >= 2s (loading screen truly closed & spawned!)
+    if (snapshot.matchStarted) {
+      matchHasStarted = true;
+      if (loadingOverlayState.visible) {
+        setLoadingOverlay({ visible: false, data: null });
+      }
+    } else if (!loadingOrderSynced) {
+      // Live Client API just came online during loading screen -> re-sync card order to exact left-to-right loading slots (cached, instant!)
+      loadingOrderSynced = true;
+      void matchHistoryService
+        .fetchMatchPlayers(false)
+        .then((data) => {
+          if (
+            !matchHasStarted &&
+            (data.topRowTeam.length > 0 || data.bottomRowTeam.length > 0)
+          ) {
+            setLoadingOverlay({ visible: true, data });
+          }
+        })
+        .catch(() => {});
     }
     // Auto-hide the floating champ select window in-game so 0 overlays sit over LOL during normal gameplay
     if (champWin && !champWin.isDestroyed() && champWin.isVisible()) {
@@ -646,6 +707,7 @@ async function handleLiveGameUpdate(snapshot: LiveGameSnapshot): Promise<void> {
     }
     screenDetector.startWatching();
   } else {
+    matchHasStarted = false;
     lcuClient?.setPaused(false);
     screenDetector.stopWatching();
     if (overlayState.visible && overlayState.source !== 'demo') {
@@ -999,7 +1061,7 @@ async function bootstrap(): Promise<void> {
   }
 
   lcuClient = new LcuClient((snap) => void handleLcuUpdate(snap));
-  matchHistoryService = new MatchHistoryService(lcuClient, dataService);
+  matchHistoryService = new MatchHistoryService(lcuClient, dataService, (msg) => writeLog(msg));
   liveClient = new LiveClient((snap) => void handleLiveGameUpdate(snap));
   lcuClient.start();
   liveClient.start();

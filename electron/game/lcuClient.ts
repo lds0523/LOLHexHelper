@@ -124,7 +124,7 @@ export class LcuClient {
     return Boolean(this.creds);
   }
 
-  request<T>(endpoint: string): Promise<T> {
+  request<T>(endpoint: string, timeoutMs = 2500): Promise<T> {
     return new Promise((resolve, reject) => {
       if (!this.creds) {
         reject(new Error('No LCU credentials'));
@@ -139,7 +139,7 @@ export class LcuClient {
           method: 'GET',
           rejectUnauthorized: false,
           headers: { Authorization: `Basic ${auth}` },
-          timeout: 2000,
+          timeout: timeoutMs,
         },
         (res) => {
           let body = '';

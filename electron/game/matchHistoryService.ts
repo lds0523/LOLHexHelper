@@ -1,3 +1,4 @@
+import https from 'node:https';
 import type {
   ChampionMeta,
   MatchPlayersState,
@@ -8,6 +9,60 @@ import type { DataService } from '../data/dataService';
 import type { LcuClient } from './lcuClient';
 
 const CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes per player
+const MATCH_HISTORY_TIMEOUT_MS = 8000; // CN SGP proxy routinely takes 2-6s
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+interface LivePlayerEntry {
+  riotId?: string;
+  riotIdGameName?: string;
+  riotIdTagLine?: string;
+  summonerName?: string;
+  championName?: string;
+  rawChampionName?: string;
+  team?: string; // "ORDER" (teamOne) | "CHAOS" (teamTwo)
+}
+
+function fetchLivePlayerList(): Promise<LivePlayerEntry[]> {
+  return new Promise((resolve) => {
+    const req = https.request(
+      {
+        hostname: '127.0.0.1',
+        port: 2999,
+        path: '/liveclientdata/playerlist',
+        method: 'GET',
+        rejectUnauthorized: false,
+        timeout: 1500,
+      },
+      (res) => {
+        let body = '';
+        res.on('data', (chunk) => {
+          body += chunk;
+        });
+        res.on('end', () => {
+          if (res.statusCode === 200) {
+            try {
+              const parsed = JSON.parse(body);
+              resolve(Array.isArray(parsed) ? (parsed as LivePlayerEntry[]) : []);
+              return;
+            } catch {
+              // fall through
+            }
+          }
+          resolve([]);
+        });
+      },
+    );
+    req.on('error', () => resolve([]));
+    req.on('timeout', () => {
+      req.destroy();
+      resolve([]);
+    });
+    req.end();
+  });
+}
 
 const TIER_CN: Record<string, string> = {
   IRON: '黑铁',
@@ -31,7 +86,9 @@ const TARGET_ARAM_GAMES = 20;
 const PAGE_SIZE = 20;
 const MAX_PAGES = 3; // Up to 60 recent matches scanned to fill 20 pure ARAM/KIWI games
 
-function isAramOrKiwiGame(queueId?: number, gameMode?: string): boolean {
+function isAramOrKiwiGame(queueId?: number, gameMode?: string, mapId?: number): boolean {
+  // mapId 12 is Howling Abyss (嚎哭深渊) — covers ALL ARAM & Hextech ARAM queues on CN & Global!
+  if (mapId === 12) return true;
   if (queueId === 450 || queueId === 2400) return true;
   const mode = (gameMode ?? '').toUpperCase();
   return mode === 'ARAM' || mode === 'KIWI';
@@ -148,10 +205,12 @@ export class MatchHistoryService {
   private readonly lcu: LcuClient;
   private readonly dataService: DataService;
   private readonly playerCache = new Map<string, CacheEntry>();
+  private readonly onLog?: (msg: string) => void;
 
-  constructor(lcu: LcuClient, dataService: DataService) {
+  constructor(lcu: LcuClient, dataService: DataService, onLog?: (msg: string) => void) {
     this.lcu = lcu;
     this.dataService = dataService;
+    this.onLog = onLog;
   }
 
   clearCache(): void {
@@ -231,18 +290,105 @@ export class MatchHistoryService {
         }>('/lol-gameflow/v1/session')
         .catch(() => null);
 
-      const t1 = (gf?.gameData?.teamOne ?? []).map((p) => ({
+      const t1: RawPlayerSlot[] = (gf?.gameData?.teamOne ?? []).map((p) => ({
         puuid: p.puuid,
         summonerId: p.summonerId,
         summonerName: p.summonerName,
         championId: p.championId ?? 0,
       }));
-      const t2 = (gf?.gameData?.teamTwo ?? []).map((p) => ({
+      const t2: RawPlayerSlot[] = (gf?.gameData?.teamTwo ?? []).map((p) => ({
         puuid: p.puuid,
         summonerId: p.summonerId,
         summonerName: p.summonerName,
         championId: p.championId ?? 0,
       }));
+
+      // Always query Live Client playerlist when available:
+      // 1) Supplements any player missing from LCU gameData.teamOne/teamTwo
+      // 2) Reorders teamOne (ORDER) and teamTwo (CHAOS) into the EXACT left-to-right order of the LOL loading screen!
+      const livePlayers = await fetchLivePlayerList();
+      if (livePlayers.length > 0) {
+        const champByKey = new Map<string, number>();
+        const champByName = new Map<string, number>();
+        for (const c of champions) {
+          champByKey.set(c.key.toLowerCase(), c.id);
+          champByName.set(c.name.toLowerCase(), c.id);
+        }
+
+        const resolveLiveChampId = (lp: LivePlayerEntry): number => {
+          if (lp.rawChampionName) {
+            const key = lp.rawChampionName.split('_').pop()?.toLowerCase() ?? '';
+            const cid = champByKey.get(key);
+            if (cid) return cid;
+          }
+          if (lp.championName) {
+            const cid = champByName.get(lp.championName.toLowerCase());
+            if (cid) return cid;
+          }
+          return 0;
+        };
+
+        const alignTeamWithLive = (
+          lcuList: RawPlayerSlot[],
+          teamCode: 'ORDER' | 'CHAOS',
+        ): RawPlayerSlot[] => {
+          const teamLive = livePlayers.filter(
+            (lp) => (lp.team ?? '').toUpperCase() === teamCode,
+          );
+          if (teamLive.length === 0) return lcuList;
+
+          const remaining = [...lcuList];
+          const ordered: RawPlayerSlot[] = [];
+
+          for (const lp of teamLive) {
+            const cid = resolveLiveChampId(lp);
+            const fullName = (
+              lp.riotId ||
+              (lp.riotIdGameName && lp.riotIdTagLine
+                ? `${lp.riotIdGameName}#${lp.riotIdTagLine}`
+                : lp.summonerName || '')
+            ).toLowerCase();
+            const shortName = (lp.riotIdGameName || lp.summonerName || '').toLowerCase();
+
+            // Prefer matching by championId (unique per team in ARAM), fallback to name
+            let matchIdx =
+              cid > 0 ? remaining.findIndex((r) => r.championId === cid) : -1;
+            if (matchIdx < 0 && (fullName || shortName)) {
+              matchIdx = remaining.findIndex((r) => {
+                const rn = (r.summonerName ?? '').toLowerCase();
+                if (!rn) return false;
+                return rn === fullName || rn === shortName || rn.startsWith(`${shortName}#`);
+              });
+            }
+
+            if (matchIdx >= 0) {
+              ordered.push(remaining.splice(matchIdx, 1)[0]);
+            } else {
+              ordered.push({
+                summonerName:
+                  lp.riotId ||
+                  (lp.riotIdGameName && lp.riotIdTagLine
+                    ? `${lp.riotIdGameName}#${lp.riotIdTagLine}`
+                    : lp.summonerName || ''),
+                gameName: lp.riotIdGameName,
+                tagLine: lp.riotIdTagLine,
+                championId: cid,
+              });
+            }
+          }
+
+          // Append any leftover LCU slots just in case
+          for (const r of remaining) {
+            if (ordered.length < 5) ordered.push(r);
+          }
+          return ordered;
+        };
+
+        const aligned1 = alignTeamWithLive(t1, 'ORDER');
+        const aligned2 = alignTeamWithLive(t2, 'CHAOS');
+        t1.splice(0, t1.length, ...aligned1);
+        t2.splice(0, t2.length, ...aligned2);
+      }
 
       meInTeam2 = t2.some(
         (p) =>
@@ -265,33 +411,37 @@ export class MatchHistoryService {
       };
     }
 
-    const resolveList = async (slots: RawPlayerSlot[]): Promise<PlayerMatchSummary[]> => {
-      const results: PlayerMatchSummary[] = new Array(slots.length);
-      let cursor = 0;
-      const concurrency = 3;
+    // Run all players through a single low-concurrency queue (max 2) so CN LCU/SGP isn't rate-limited
+    const combinedSlots: Array<{ team: 'ally' | 'enemy'; idx: number; slot: RawPlayerSlot }> = [
+      ...allyRaw.map((slot, idx) => ({ team: 'ally' as const, idx, slot })),
+      ...enemyRaw.map((slot, idx) => ({ team: 'enemy' as const, idx, slot })),
+    ];
+    const allyTeam: PlayerMatchSummary[] = new Array(allyRaw.length);
+    const enemyTeam: PlayerMatchSummary[] = new Array(enemyRaw.length);
+    const errorNotes: string[] = [];
 
-      const worker = async () => {
-        while (cursor < slots.length) {
-          const idx = cursor++;
-          const slot = slots[idx];
-          results[idx] = await this.buildPlayerSummary(
-            slot,
-            champById,
-            myPuuid,
-            mySummonerId,
-            force,
-          );
-        }
-      };
-
-      await Promise.all(Array.from({ length: Math.min(concurrency, slots.length) }, () => worker()));
-      return results;
+    let cursor = 0;
+    const concurrency = 2;
+    const worker = async (workerId: number) => {
+      if (workerId > 0) await sleep(120);
+      while (cursor < combinedSlots.length) {
+        const item = combinedSlots[cursor++];
+        const summary = await this.buildPlayerSummary(
+          item.slot,
+          champById,
+          myPuuid,
+          mySummonerId,
+          force,
+          errorNotes,
+        );
+        if (item.team === 'ally') allyTeam[item.idx] = summary;
+        else enemyTeam[item.idx] = summary;
+      }
     };
 
-    const [allyTeam, enemyTeam] = await Promise.all([
-      resolveList(allyRaw),
-      resolveList(enemyRaw),
-    ]);
+    await Promise.all(
+      Array.from({ length: Math.min(concurrency, combinedSlots.length) }, (_, i) => worker(i)),
+    );
 
     // Build gameId map from cache for zero-cost local premade squad detection
     const gameIdsByPuuid = new Map<string, Set<number>>();
@@ -306,6 +456,13 @@ export class MatchHistoryService {
 
     const topRowTeam = outPhase === 'ingame' ? (meInTeam2 ? enemyTeam : allyTeam) : allyTeam;
     const bottomRowTeam = outPhase === 'ingame' ? (meInTeam2 ? allyTeam : enemyTeam) : [];
+
+    const withStats = [...allyTeam, ...enemyTeam].filter((p) => p.winRate !== null).length;
+    const hidden = [...allyTeam, ...enemyTeam].filter((p) => p.privacyHidden).length;
+    const errSuffix = errorNotes.length > 0 ? ` errs=${errorNotes.length} (${errorNotes[0]})` : '';
+    this.onLog?.(
+      `[MatchHistory] phase=${outPhase} ally=${allyTeam.length} enemy=${enemyTeam.length} withStats=${withStats} hidden=${hidden}${errSuffix}`,
+    );
 
     return {
       phase: outPhase,
@@ -325,6 +482,7 @@ export class MatchHistoryService {
     myPuuid: string,
     mySummonerId: number,
     force: boolean,
+    errorNotes: string[],
   ): Promise<PlayerMatchSummary> {
     let puuid = slot.puuid ?? '';
     let displayName = slot.summonerName || '';
@@ -337,7 +495,7 @@ export class MatchHistoryService {
           gameName?: string;
           tagLine?: string;
           displayName?: string;
-        }>(`/lol-summoner/v1/summoners/${slot.summonerId}`)
+        }>(`/lol-summoner/v1/summoners/${slot.summonerId}`, 4000)
         .catch(() => null);
       if (sum) {
         puuid = puuid || sum.puuid || '';
@@ -352,13 +510,49 @@ export class MatchHistoryService {
           gameName?: string;
           tagLine?: string;
           displayName?: string;
-        }>(`/lol-summoner/v1/summoners/by-puuid/${puuid}`)
+        }>(`/lol-summoner/v1/summoners/by-puuid/${puuid}`, 4000)
         .catch(() => null);
       if (sum) {
         displayName =
           sum.gameName && sum.tagLine
             ? `${sum.gameName}#${sum.tagLine}`
             : sum.gameName || sum.displayName || displayName;
+      }
+    } else if (!puuid && (displayName || (slot.gameName && slot.tagLine))) {
+      // Try Riot ID alias lookup first (gameName#tagLine), then legacy summoner name
+      let gName = slot.gameName || '';
+      let tLine = slot.tagLine || '';
+      if (!gName && displayName.includes('#')) {
+        const idx = displayName.lastIndexOf('#');
+        gName = displayName.slice(0, idx);
+        tLine = displayName.slice(idx + 1);
+      }
+      if (gName && tLine) {
+        const alias = await this.lcu
+          .request<{ puuid?: string; gameName?: string; tagLine?: string }>(
+            `/lol-summoner/v1/alias/lookup?gameName=${encodeURIComponent(gName)}&tagLine=${encodeURIComponent(tLine)}`,
+            4000,
+          )
+          .catch(() => null);
+        if (alias?.puuid) {
+          puuid = alias.puuid;
+          displayName = `${alias.gameName || gName}#${alias.tagLine || tLine}`;
+        }
+      }
+      if (!puuid && displayName) {
+        const sum = await this.lcu
+          .request<{
+            puuid?: string;
+            gameName?: string;
+            tagLine?: string;
+          }>(`/lol-summoner/v1/summoners?name=${encodeURIComponent(displayName)}`, 4000)
+          .catch(() => null);
+        if (sum?.puuid) {
+          puuid = sum.puuid;
+          if (sum.gameName && sum.tagLine) {
+            displayName = `${sum.gameName}#${sum.tagLine}`;
+          }
+        }
       }
     }
 
@@ -438,6 +632,7 @@ export class MatchHistoryService {
       games?: {
         games?: Array<{
           gameId?: number;
+          mapId?: number;
           queueId?: number;
           gameMode?: string;
           gameDuration?: number;
@@ -460,22 +655,48 @@ export class MatchHistoryService {
           string,
           { tier?: string; division?: string; leaguePoints?: number }
         >;
-      }>(`/lol-ranked/v1/ranked-stats/${puuid}`)
+      }>(`/lol-ranked/v1/ranked-stats/${puuid}`, 5000)
       .catch(() => null);
 
     // Fetch up to 3 pages (20/page = 60 games max) until we have 20 pure ARAM/KIWI games
     const aramGames: NonNullable<NonNullable<LcuMatchHistoryResp['games']>['games']> = [];
     const allGameIds: number[] = [];
     let anyHistoryReturned = false;
+    let transientFailure = false;
 
     for (let page = 0; page < MAX_PAGES; page++) {
       const beg = page * PAGE_SIZE;
       const end = beg + PAGE_SIZE - 1;
-      const resp = await this.lcu
-        .request<LcuMatchHistoryResp>(
-          `/lol-match-history/v1/products/lol/${puuid}/matches?begIndex=${beg}&endIndex=${end}`,
-        )
-        .catch(() => null);
+      const endpoint = `/lol-match-history/v1/products/lol/${puuid}/matches?begIndex=${beg}&endIndex=${end}`;
+
+      let resp: LcuMatchHistoryResp | null = null;
+      let lastErrMsg = '';
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          resp = await this.lcu.request<LcuMatchHistoryResp>(endpoint, MATCH_HISTORY_TIMEOUT_MS);
+          lastErrMsg = '';
+          break;
+        } catch (err) {
+          lastErrMsg = err instanceof Error ? err.message : String(err);
+          // HTTP 403/404 means genuinely private or unavailable -> no retry
+          if (lastErrMsg.includes('HTTP 403') || lastErrMsg.includes('HTTP 404')) {
+            break;
+          }
+          // Timeout / 429 / 5xx -> retry once after brief backoff
+          if (attempt === 0) {
+            await sleep(600);
+          }
+        }
+      }
+
+      if (lastErrMsg) {
+        errorNotes.push(`${displayName || puuid.slice(0, 8)}:${lastErrMsg}`);
+        if (!lastErrMsg.includes('HTTP 403') && !lastErrMsg.includes('HTTP 404')) {
+          transientFailure = true;
+        }
+        break;
+      }
+
       const batch = resp?.games?.games ?? [];
       if (batch.length === 0) break;
       anyHistoryReturned = true;
@@ -483,7 +704,7 @@ export class MatchHistoryService {
       for (const g of batch) {
         if (g.gameId) allGameIds.push(g.gameId);
         if ((g.gameDuration ?? 300) < 240) continue; // filter remakes (<4 min)
-        if (!isAramOrKiwiGame(g.queueId, g.gameMode)) continue; // keep ONLY ARAM / Hextech ARAM
+        if (!isAramOrKiwiGame(g.queueId, g.gameMode, g.mapId)) continue; // keep ONLY Howling Abyss ARAM / Hextech ARAM
         aramGames.push(g);
         if (aramGames.length >= TARGET_ARAM_GAMES) break;
       }
@@ -491,6 +712,7 @@ export class MatchHistoryService {
       if (aramGames.length >= TARGET_ARAM_GAMES || batch.length < PAGE_SIZE) {
         break;
       }
+      await sleep(100);
     }
 
     const ranked = await rankedPromise;
@@ -514,7 +736,10 @@ export class MatchHistoryService {
         allGameIds,
         privacyHidden: !anyHistoryReturned,
       };
-      this.playerCache.set(puuid, entry);
+      // Never poison the 30-min cache with a transient timeout/429 error!
+      if (!transientFailure) {
+        this.playerCache.set(puuid, entry);
+      }
       return { ...base, ...entry, cachedAt: entry.at };
     }
 
