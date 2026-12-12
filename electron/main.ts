@@ -242,9 +242,9 @@ function createOverlayWindow(): void {
 
 function createGuideWindow(): void {
   const primary = screen.getPrimaryDisplay();
-  const width = 440;
-  const height = Math.min(720, primary.bounds.height - 80);
-  const x = primary.bounds.x + primary.bounds.width - width - 20;
+  const width = 350;
+  const height = Math.min(700, primary.bounds.height - 80);
+  const x = primary.bounds.x + primary.bounds.width - width - 16;
   const y = primary.bounds.y + Math.round((primary.bounds.height - height) / 2);
 
   guideWin = new BrowserWindow({
